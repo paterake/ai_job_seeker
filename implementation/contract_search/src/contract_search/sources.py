@@ -1,7 +1,8 @@
-"""The job-source contract and its facade.
+"""The source contract and its facade, generic over the item a source yields.
 
 In:      a `Profile` (queries, locations) per source.
-Out:     `(listings, [(name, reason)])`: JobListings plus recorded skips.
+Out:     `(items, [(name, reason)])`: JobListings (job sources) or Tenders (tender sources) plus recorded skips.
+         `run.py` gets tenders only through this contract, never from a concrete adapter.
 Policy:  a source never aborts the run. A disabled, refused or failing source becomes a skip, and
          `gather_sources` turns an exception from any source into a skip as well.
 Binding: one adapter per source, selected by a CLI flag and that source's YAML config. `run.py` knows
@@ -11,7 +12,7 @@ Binding: one adapter per source, selected by a CLI flag and that source's YAML c
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Protocol
+from typing import Protocol, TypeVar
 
 from ai_job_seeker.ingest.schema import JobListing
 
@@ -26,14 +27,20 @@ class SourceTag(str):
         return str(self)
 
 
-class JobSource(Protocol):
+T = TypeVar("T")
+
+
+class Source(Protocol[T]):
     name: str
 
-    def gather(self, profile: Profile) -> tuple[list[JobListing], list[tuple[str, str]]]: ...
+    def gather(self, profile: Profile) -> tuple[list[T], list[tuple[str, str]]]: ...
 
 
-def gather_sources(sources: Sequence[JobSource], profile: Profile) -> tuple[list[JobListing], list[tuple[str, str]]]:
-    listings: list[JobListing] = []
+JobSource = Source[JobListing]
+
+
+def gather_sources(sources: Sequence[Source[T]], profile: Profile) -> tuple[list[T], list[tuple[str, str]]]:
+    items: list[T] = []
     skips: list[tuple[str, str]] = []
     for source in sources:
         try:
@@ -41,6 +48,6 @@ def gather_sources(sources: Sequence[JobSource], profile: Profile) -> tuple[list
         except Exception as e:  # noqa: BLE001 - the policy is that no source aborts the run
             skips.append((source.name, f"{type(e).__name__}: {str(e)[:160]}"))
             continue
-        listings.extend(found)
+        items.extend(found)
         skips.extend(found_skips)
-    return listings, skips
+    return items, skips

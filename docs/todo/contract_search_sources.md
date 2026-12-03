@@ -9,7 +9,7 @@ guarantees live in [INTENT.md](../../ai_context/project/INTENT.md), config in
 
 ## Resume (start here)
 
-- From `docs/todo/contract_search_sources.md`: Continue item 3 (tenders source) → "Still Todo" step 3
+- From `docs/todo/contract_search_sources.md`: Item 3 is DONE; continue with item 4 (the SKILL.md DECISION to the relay) and item 5 (end-to-end live run) → "Still Todo"
 
 ## Session start prompt
 
@@ -50,8 +50,8 @@ guarantees live in [INTENT.md](../../ai_context/project/INTENT.md), config in
 | # | Item | Tier | State |
 |---|---|---|---|
 | 1 | Indeed (`unfenced-group~indeed-uk-scraper`, fallback `totaka~indeed-uk-jobs-scraper`) and Jobsite (`abotapi~jobsite-co-uk-scraper`, fallbacks `shahidirfan~jobsite-co-uk-jobs-scraper`, `memo23~jobsite-scraper`) as actor entries in `config/apify.yaml`; one small live `--apify` run to confirm field mapping and measure cost per run; record cost and the Jobsite/CWJobs overlap in docs/CONFIGURATION.md | config | DONE for Indeed (live run confirmed mapping and cost); Jobsite configured but off (free plan has no residential proxies); overlap not measured |
-| 2 | Agency source: one documented source contract and facade, sites registered in config; schema.org JobPosting JSON-LD from sitemap-listed pages with maintained libraries (or a recorded reason); robots.txt and crawl delays honoured; pages per site per run bounded, recent lastmod only; a failing site is a recorded SKIP; opt-in flag | code | DONE: opt-in `--agencies`; Sanderson, SR2, Lorien on and read live (10 JobPostings each, bounded run); Harnham and Tenth Revolution off with reasons (see Gotchas); commit SHA left for the director |
-| 3 | Tenders source: Contracts Finder and Find a Tender OCDS, filters (active, future tender end date, CPV 72/73, data/AI keywords) in config, separate shortlist section, opt-in flag | code | open |
+| 2 | Agency source: one documented source contract and facade, sites registered in config; schema.org JobPosting JSON-LD from sitemap-listed pages with maintained libraries (or a recorded reason); robots.txt and crawl delays honoured; pages per site per run bounded, recent lastmod only; a failing site is a recorded SKIP; opt-in flag | code | DONE: opt-in `--agencies`; Sanderson, SR2, Lorien on and read live (10 JobPostings each, bounded run); Harnham and Tenth Revolution off with reasons (see Gotchas); commit SHA: ab94bd1 |
+| 3 | Tenders source: Contracts Finder and Find a Tender OCDS, filters (active, future tender end date, CPV 72/73, data/AI keywords) in config, separate shortlist section, opt-in flag | code | DONE: `--tenders`, `config/tenders.yaml`, `tender_source.py`, generic `Source[T]` facade; live run gave 4 tenders, all from Find a Tender; Contracts Finder gave 0 (measured, see Gotchas); the bad-endpoint SKIP path was proven live (`SKIP tenders:find_a_tender: RuntimeError: HTTP 404`, exit 0); 3 shortlisted notices spot-checked; commit SHA left for the director |
 | 4 | Docs currency in each change: INTENT.md (Owns/Delegates/scope), docs/CONFIGURATION.md, ai_context/project/ASSISTANTS.md, backlog. SKILL.md description change is kept first-hand (Charter (c)): batched as one DECISION | text | open |
 | 5 | End: one live run with all sources on; report counts, SKIPs and Apify spend | - | open |
 
@@ -78,10 +78,11 @@ guarantees live in [INTENT.md](../../ai_context/project/INTENT.md), config in
   location, description, url and posted date filled on 10 of 10 items; one run cost $0.0089. Commit SHA: 7d3e154.
 - Item 2: `sources.py` (source contract, `JobSource`, `gather_sources` facade, `SourceTag`), `ApifySource` and `AgencySource`
   adapters, `config/agencies.yaml`, `--agencies` and `--agencies-config`; robots via stdlib `robotparser`, sitemaps via
-  `ultimate-sitemap-parser`, JSON-LD via `extruct`. Age cut-off reuses `max_age_days`. Commit SHA: (director to fill).
+  `ultimate-sitemap-parser`, JSON-LD via `extruct`. Age cut-off reuses `max_age_days`. Commit SHA: ab94bd1.
+- Item 3 (tenders source): `config/tenders.yaml`, `tender_source.py`, generic `Source[T]` facade in `sources.py`, `--tenders` in `cli.py`/`run.py`, `tests/test_tender_source.py`, docs. Live run gave 4 tenders (Find a Tender); the bad-endpoint SKIP path and exit 0 were proven live on the final tree. Commit SHA: (director to fill).
+
 
 ---
-
 ## Accumulated Active Constraints
 
 - Separate from the Kiera pipeline: never touch `implementation/job_seeker` matching or the kiera-job-search skill.
@@ -114,6 +115,9 @@ Exit 0 required, one command per call:
 - Worktree tooling: shell commands that name `git` in a long path are refused in a worktree session; use relative paths.
 - `ultimate-sitemap-parser` `sitemap_from_str` returns child sitemaps unfetched (the adapter fetches them under robots and delay) and gives naive datetimes for date-only lastmod.
 - Contracts Finder search has no keyword filter: filter client-side.
+- Contracts Finder yield (live 2026-12-03, `publishedFrom` 7 days back, `stages=tender`, limit 100): 53 releases, no `links.next`, all `tender.status` active, all with an end date; CPV is on `tender.classification` (items carry none); main CPV divisions seen were 60, 45, 77, 90, 85, 71 and 79, none 72/73, and no title held a data/AI keyword. So the zero is a measured result for that week, not a parameter or status defect; it is mostly small local-authority work.
+- Find a Tender notice HTML pages (`/Notice/<id>`) answer 403 to scripted clients; the per-notice OCDS API `/api/1.0/ocdsReleasePackages/<id>` answers 200 and was used for the spot-check (all three active, end dates matched, CPV 73000000 for 112379-2026; 79416200 and 71311200 as main CPV for the other two, the match coming from another classification or the title keyword).
+- Known filter limit: keyword `data` is whole-word in the title and matches "Managed Maintenance Service for Data Centres" (not data/AI work); CPV 73 matches research-and-development and some engineering notices (Durham structures design). Filters are config, left unchanged here (Charter (b) tuning is for the operator to judge from the section).
 
 ---
 
@@ -130,7 +134,7 @@ Exit 0 required, one command per call:
   filters - all needs autoMode.allow entry: no. (c) kept first-hand: any change to agent controls (SKILL.md files,
   .claude/, ai_context/pco/, hooks, settings, CLAUDE.md/AGENTS.md) - batch as one DECISION to the relay; any spend
   beyond the free plan; any outbound action (applying, emailing, posting) - never.
-- **Landed:** this anchor doc; slice 1 landed 7d3e154 (Indeed on, Jobsite off pending a paid-plan decision; Indeed sends only the first profile query because the actor takes a scalar query); slice 2 (agency source) built on branch slice/contract_search_sources-2, SHA left for the director.
+- **Landed:** this anchor doc; slice 1 landed 7d3e154 (Indeed on, Jobsite off pending a paid-plan decision; Indeed sends only the first profile query because the actor takes a scalar query); slice 2 landed ab94bd1 (Sanderson, SR2, Lorien on; Harnham and Tenth Revolution off, no JobPosting JSON-LD; no agency row reached the top 25 in the first full run); slice 3 (tenders source) built on branch slice/contract_search_sources-3, SHA left for the director.
 - **Next steps, in order:** items 1, 2, 3 (one slice each, one at a time), item 4 inside each, then item 5 and the
   END REPORT.
 - **Worker run method:** `claude --bg --model sonnet --permission-mode auto` per slice in its own worktree, running

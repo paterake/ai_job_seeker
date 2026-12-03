@@ -12,6 +12,7 @@ config file lives in `implementation/job_seeker/config/`, except the contract se
 | [exclusions.yaml](../implementation/job_seeker/config/exclusions.yaml) | yes | Hard-block policy for match |
 | `profile/<candidate>.yaml` | **no** (gitignored PII) | The candidate profile |
 | `agencies.yaml` | yes | Opt-in recruitment-agency sites read with `--agencies`: `user_agent`, `request_timeout_s`, `default_crawl_delay_s` (minimum gap between requests to one host; a longer robots `Crawl-delay` wins), `max_pages_per_site`, `max_child_sitemaps_per_site`, and per site `sitemap`, `job_url_pattern`, `enabled` and `skip_reason`. There is no age key: the cut-off reuses `max_age_days` from `search.yaml` |
+| `tenders.yaml` | yes | Opt-in UK public-sector tenders read with `--tenders`: `user_agent`, `request_timeout_s`, `request_delay_s`, `max_pages` (per endpoint), `max_results`; `filters` (`stages`, `min_tender_end_days`, `cpv_prefixes`, `keywords`); and per endpoint `url`, `paging` (`links_next`), `since_param`, `params`, optional `notice_url`, `enabled`, `skip_reason`. There is no age key: the window reuses `max_age_days` from `search.yaml` |
 | `output/` | **no** (gitignored) | Every generated artefact, plus the applied-jobs store |
 
 Tracked config never contains secrets or candidate facts. `backend.yaml` does carry an absolute
@@ -159,6 +160,20 @@ residential proxies, which the free Apify plan does not include, so `--apify` pr
 nothing; its field mapping has never run. Indeed has no scalar contract-type field, so `contract_type` stays empty and the contract signal comes
 from the advert text. The overlap between Indeed and the other boards has not been measured. CWJobs adverts apply through Totaljobs (one shared inventory),
 so the CWJobs actor's apply link is the listing URL and no separate Totaljobs actor is configured.
+
+`--tenders` (config `--tenders-config`, default `config/tenders.yaml`) reads UK public-sector tenders from the OCDS release-package
+APIs of Contracts Finder and Find a Tender (public, no key). Live check 2026-12-03 (URL, date, claim): both
+`https://www.contractsfinder.service.gov.uk/Published/Notices/OCDS/Search` and
+`https://www.find-tender.service.gov.uk/api/1.0/ocdsReleasePackages` answer HTTP 200 JSON, take `stages=tender`, `limit` and a window start
+(`publishedFrom` / `updatedFrom`), return `links.next` while more pages exist, and send no rate-limit headers. Paging therefore follows `links.next`,
+bounded by `max_pages`. Filters run client-side (Contracts Finder has no keyword filter): `tender.status` in `stages`; `tenderPeriod.endDate` at least
+`min_tender_end_days` ahead; and a CPV prefix (any `CPV` classification on the tender) or a whole-word keyword in the title. The CPV and keyword tests
+are alternatives (CPV 72/73 alone was about 1 in 60 recent notices). Tenders are not roles: no day-rate or IR35
+scoring. They appear in a separate "Tenders" section of `latest_shortlist.md`, soonest closing first, capped by `max_results` (not by `--top`), and in
+`latest_tenders.json` (plus an archive copy); `latest_shortlist.json` stays a top-level array, unchanged. Under `--dry-run` the tender endpoints are
+not called: the run prints `SKIP tenders: dry-run (no API calls)` and writes no tenders file. A live `--tenders` run always rewrites `latest_tenders.json` (an empty array when nothing matched or every endpoint was skipped), so an earlier run's file never looks current. A later page answering a non-200 status keeps the tenders already read and records `SKIP tenders:<endpoint>: partial: HTTP <status> on page <n>`; any other error on a later page (timeout, connection error, bad JSON) drops that endpoint as a skip. A refusing or failing endpoint is a
+`SKIP tenders:<endpoint>: <reason>` line and the run exits 0. `ocdskit` was considered and rejected (it packages and merges OCDS data; it does not
+fetch or filter). Notice pages answer curl with 403 (bot protection) but are ordinary links in a browser.
 
 `--agencies` (config `--agencies-config`, default `config/agencies.yaml`) reads recruitment-agency sites without any API: for
 each enabled site it checks `robots.txt`, reads the sitemap (one level of child sitemaps, at most

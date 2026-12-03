@@ -13,7 +13,8 @@ from ai_job_seeker.ingest.schema import JobListing
 
 from contract_search.config import ConfigError, Profile, Scoring
 from contract_search.score import Scored, score_listing
-from contract_search.sources import JobSource, gather_sources
+from contract_search.sources import JobSource, Source, gather_sources
+from contract_search.tender_source import Tender
 
 
 @dataclass
@@ -22,6 +23,8 @@ class RunResult:
     fetched: int = 0
     drops: dict[str, int] = field(default_factory=dict)
     skips: list[tuple[str, str]] = field(default_factory=list)
+    tenders: list[Tender] = field(default_factory=list)
+    tenders_fetched: bool = False  # True only when the tender endpoints were actually called (not a dry run)
 
 
 def gather(cfg: IngestConfig, profile: Profile, policy: Scoring, *, dry_run: bool, sources: Sequence[JobSource] = ()) -> tuple[list[JobListing], list[tuple[str, str]]]:
@@ -53,6 +56,7 @@ def run_search(
     *,
     dry_run: bool = False,
     sources: Sequence[JobSource] = (),
+    tender_sources: Sequence[Source[Tender]] = (),
     top: int = 25,
     now: datetime | None = None,
 ) -> RunResult:
@@ -60,6 +64,13 @@ def run_search(
         raise ConfigError(f"profile target.remote {profile.remote!r} is not one of {sorted(policy.remote_modes)}")
     listings, skips = gather(cfg, profile, policy, dry_run=dry_run, sources=sources)
     result = RunResult(fetched=len(listings), skips=skips)
+    if tender_sources:  # tenders are not roles: no day-rate or IR35 scoring
+        if dry_run:
+            result.skips.append(("tenders", "dry-run (no API calls)"))
+        else:
+            result.tenders, tender_skips = gather_sources(tender_sources, profile)
+            result.tenders_fetched = True
+            result.skips.extend(tender_skips)
     for listing in listings:
         out = score_listing(listing, profile, policy, max_age_days=cfg.max_age_days, now=now)
         if isinstance(out, str):
@@ -92,10 +103,18 @@ def render_markdown(result: RunResult, profile: Profile, stamp: str) -> str:
             f"- Why: {'; '.join(s.evidence)}",
             "",
         ]
+    if result.tenders:
+        lines += ["## Tenders", "", f"{len(result.tenders)} public-sector tenders, soonest closing first. Not roles, so not scored; "
+                  "read the notice before bidding.", ""]
+        for i, t in enumerate(result.tenders, 1):
+            lines += [f"### T{i}. {t.title} - {t.buyer or 'buyer not stated'}",
+                      f"- Closes: {t.end_date:%Y-%m-%d}; value: {t.value or 'not stated'}; source: {t.source}",
+                      f"- {t.url}", f"- Matched: {t.matched}", ""]
     return "\n".join(lines)
 
 
 def write_outputs(result: RunResult, profile: Profile, out_dir: Path, now: datetime | None = None) -> tuple[Path, Path]:
+    """Writes the shortlist (a top-level JSON array, unchanged) and, only when tenders were requested, latest_tenders.json."""
     now = now or datetime.now(timezone.utc)
     stamp = now.strftime("%Y%m%d_%H%M")
     archive = out_dir / "_archive"
@@ -109,4 +128,8 @@ def write_outputs(result: RunResult, profile: Profile, out_dir: Path, now: datet
     for suffix, body in ((".md", md), (".json", js)):
         (archive / f"shortlist_{stamp}{suffix}").write_text(body, encoding="utf-8")
         (out_dir / f"latest_shortlist{suffix}").write_text(body, encoding="utf-8")
+    if result.tenders_fetched:
+        tj = json.dumps([t.to_dict() for t in result.tenders], indent=2)
+        (archive / f"tenders_{stamp}.json").write_text(tj, encoding="utf-8")
+        (out_dir / "latest_tenders.json").write_text(tj, encoding="utf-8")
     return out_dir / "latest_shortlist.md", out_dir / "latest_shortlist.json"
