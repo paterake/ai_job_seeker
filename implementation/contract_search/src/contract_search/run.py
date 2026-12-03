@@ -13,7 +13,7 @@ from ai_job_seeker.ingest.schema import JobListing
 
 from contract_search.config import ConfigError, Profile, Scoring
 from contract_search.score import Scored, score_listing
-from contract_search.sources import JobSource, Source, gather_sources
+from contract_search.sources import Counts, JobSource, Source, gather_sources
 from contract_search.tender_source import Tender
 
 
@@ -25,14 +25,15 @@ class RunResult:
     skips: list[tuple[str, str]] = field(default_factory=list)
     tenders: list[Tender] = field(default_factory=list)
     tenders_fetched: bool = False  # True only when the tender endpoints were actually called (not a dry run)
+    funnel: Counts = field(default_factory=dict)  # opt-in sources only: {source label: {stage: count}}
 
 
-def gather(cfg: IngestConfig, profile: Profile, policy: Scoring, *, dry_run: bool, sources: Sequence[JobSource] = ()) -> tuple[list[JobListing], list[tuple[str, str]]]:
+def gather(cfg: IngestConfig, profile: Profile, policy: Scoring, *, dry_run: bool, sources: Sequence[JobSource] = ()) -> tuple[list[JobListing], list[tuple[str, str]], Counts]:
     """One ingest pass per query. Remote roles are not tied to a place, so each query
     also runs without a location unless the profile is on-site only."""
     if dry_run:
         res = run_ingest_dry(cfg)
-        return list(res.listings), list(res.source_skips)
+        return list(res.listings), list(res.source_skips), {}
     places = [profile.locations[0]] if profile.locations else [""]
     if profile.remote not in policy.remote_modes_without_location_pass:
         places.append("")
@@ -43,10 +44,10 @@ def gather(cfg: IngestConfig, profile: Profile, policy: Scoring, *, dry_run: boo
             res = run_ingest(cfg, [query], place)
             listings.extend(res.listings)
             skips.extend(s for s in res.source_skips if s not in skips)
-    extra, extra_skips = gather_sources(sources, profile)
+    extra, extra_skips, counts = gather_sources(sources, profile)
     listings.extend(extra)
     skips.extend(extra_skips)
-    return dedupe_listings(listings, cfg), skips
+    return dedupe_listings(listings, cfg), skips, counts
 
 
 def run_search(
@@ -62,22 +63,28 @@ def run_search(
 ) -> RunResult:
     if profile.remote not in policy.remote_modes:
         raise ConfigError(f"profile target.remote {profile.remote!r} is not one of {sorted(policy.remote_modes)}")
-    listings, skips = gather(cfg, profile, policy, dry_run=dry_run, sources=sources)
-    result = RunResult(fetched=len(listings), skips=skips)
+    listings, skips, counts = gather(cfg, profile, policy, dry_run=dry_run, sources=sources)
+    result = RunResult(fetched=len(listings), skips=skips, funnel=counts)
     if tender_sources:  # tenders are not roles: no day-rate or IR35 scoring
         if dry_run:
             result.skips.append(("tenders", "dry-run (no API calls)"))
         else:
-            result.tenders, tender_skips = gather_sources(tender_sources, profile)
+            result.tenders, tender_skips, tender_counts = gather_sources(tender_sources, profile)
+            result.funnel.update(tender_counts)
             result.tenders_fetched = True
             result.skips.extend(tender_skips)
     for listing in listings:
         out = score_listing(listing, profile, policy, max_age_days=cfg.max_age_days, now=now)
+        stages = result.funnel.get(listing.source.value)  # only opt-in sources have a funnel row
         if isinstance(out, str):
             reason = out.split(" '")[0]
             result.drops[reason] = result.drops.get(reason, 0) + 1
+            if stages is not None:
+                stages[f"dropped:{reason}"] = stages.get(f"dropped:{reason}", 0) + 1
         else:
             result.shortlist.append(out)
+            if stages is not None:
+                stages["shortlisted"] = stages.get("shortlisted", 0) + 1
     result.shortlist.sort(key=lambda s: (-s.score, s.listing.title.lower(), s.listing.company.lower()))
     result.shortlist = result.shortlist[:top]
     return result
@@ -92,6 +99,9 @@ def render_markdown(result: RunResult, profile: Profile, stamp: str) -> str:
     ]
     if result.skips:
         lines.append("Skipped sources: " + ", ".join(f"{n}: {r}" for n, r in result.skips) + ".")
+    if result.funnel:
+        lines += ["", "## Source funnel", "", "| Source | Stage | Count |", "|---|---|---|"]
+        lines += [f"| {src} | {stage} | {n} |" for src, stages in result.funnel.items() for stage, n in stages.items()]
     lines += ["", "IR35 is read only from advert text; 'unstated' means the advert did not say.", ""]
     for i, s in enumerate(result.shortlist, 1):
         L = s.listing

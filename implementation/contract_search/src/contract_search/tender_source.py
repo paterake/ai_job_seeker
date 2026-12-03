@@ -26,10 +26,11 @@ import requests
 import yaml
 
 from contract_search.config import CONFIG_DIR, ConfigError, Profile
+from contract_search.sources import Counts
 
 DEFAULT_TENDER_CFG = CONFIG_DIR / "tenders.yaml"
 _TOP_KEYS = {"user_agent", "request_timeout_s", "request_delay_s", "max_pages", "max_results", "filters", "endpoints"}
-_FILTER_KEYS = {"stages", "min_tender_end_days", "cpv_prefixes", "keywords"}
+_FILTER_KEYS = {"stages", "min_tender_end_days", "cpv_prefixes", "keywords", "title_exclude"}
 _ENDPOINT_KEYS = {"url", "paging", "since_param", "params"}
 _ENDPOINT_OPTIONAL = {"enabled", "skip_reason", "notice_url"}
 _PAGING_MODES = {"links_next"}
@@ -53,6 +54,7 @@ class TenderFilters:
     min_tender_end_days: int
     cpv_prefixes: tuple[str, ...]
     keywords: tuple[str, ...]
+    title_exclude: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -102,7 +104,8 @@ def load_tender_config(path: str | Path = DEFAULT_TENDER_CFG) -> TenderConfig:
     if not isinstance(f, dict) or set(f) != _FILTER_KEYS:
         raise ConfigError(f"{path}: filters keys must be exactly {sorted(_FILTER_KEYS)}")
     filters = TenderFilters(_str_list(path, "stages", f["stages"]), int(f["min_tender_end_days"]),
-                            _str_list(path, "cpv_prefixes", f["cpv_prefixes"]), _str_list(path, "keywords", f["keywords"]))
+                            _str_list(path, "cpv_prefixes", f["cpv_prefixes"]), _str_list(path, "keywords", f["keywords"]),
+                            _str_list(path, "title_exclude", f["title_exclude"]))
     endpoints = []
     for name, block in (raw["endpoints"] or {}).items():
         if not isinstance(block, dict) or not _ENDPOINT_KEYS <= set(block) <= _ENDPOINT_KEYS | _ENDPOINT_OPTIONAL:
@@ -180,20 +183,28 @@ def parse_release(release: dict[str, Any], endpoint: Endpoint) -> tuple[Tender, 
     return t, str(tender["title"]), _cpv_codes(tender)
 
 
-def apply_filters(release: dict[str, Any], endpoint: Endpoint, filters: TenderFilters, now: datetime) -> Tender | None:
-    """The Tender if the release is in a kept stage, closes far enough ahead and matches a CPV prefix or keyword."""
+def _has_word(text: str, word: str) -> bool:
+    return re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text, re.I) is not None
+
+
+def apply_filters(release: dict[str, Any], endpoint: Endpoint, filters: TenderFilters, now: datetime) -> Tender | str:
+    """The Tender if the release is in a kept stage, closes far enough ahead, has a title keyword and no excluded
+    title word; else the funnel stage that dropped it (dropped_filter, dropped_date or dropped_exclude).
+    A CPV prefix is only a supporting reason: the title keyword is mandatory."""
     if str((release.get("tender") or {}).get("status")) not in filters.stages:
-        return None
+        return "dropped_filter"
     parsed = parse_release(release, endpoint)
     if parsed is None:
-        return None
+        return "dropped_date"  # no usable end date or title
     t, text, cpvs = parsed
     if t.end_date < now + timedelta(days=filters.min_tender_end_days):
-        return None
-    why = [f"cpv {c}" for c in cpvs if c.startswith(filters.cpv_prefixes)][:2]
-    why += [f"keyword {k}" for k in filters.keywords if re.search(rf"(?<!\w){re.escape(k)}(?!\w)", text, re.I)][:3]
-    if not why:
-        return None
+        return "dropped_date"
+    words = [f"keyword {k}" for k in filters.keywords if _has_word(text, k)][:3]
+    if not words:
+        return "dropped_filter"
+    if any(_has_word(text, x) for x in filters.title_exclude):
+        return "dropped_exclude"
+    why = [f"cpv {c}" for c in cpvs if c.startswith(filters.cpv_prefixes)][:2] + words
     return Tender(**{**t.__dict__, "matched": ", ".join(why)})
 
 
@@ -209,16 +220,18 @@ class OcdsTenderSource:
         self.session = session or requests.Session()
         self.session.headers["User-Agent"] = config.user_agent
 
-    def gather(self, profile: Profile) -> tuple[list[Tender], list[tuple[str, str]]]:
+    def gather(self, profile: Profile) -> tuple[list[Tender], list[tuple[str, str]], Counts]:
         found: dict[tuple[str, str], Tender] = {}
         skips: list[tuple[str, str]] = []
+        counts: Counts = {}
         for ep in self.config.endpoints:
             label = f"tenders:{ep.name}"
             if not ep.enabled:
                 skips.append((label, ep.skip_reason))
                 continue
+            counts[label] = ep_counts = {}
             try:
-                read, note = self._read_endpoint(ep)
+                read, note = self._read_endpoint(ep, ep_counts)
                 if note:
                     skips.append((label, note))
                 for t in read:
@@ -227,15 +240,16 @@ class OcdsTenderSource:
             except Exception as e:  # noqa: BLE001 - an endpoint failure is a skip, never an aborted run
                 skips.append((label, f"{type(e).__name__}: {str(e)[:160]}"))
         tenders = sorted(found.values(), key=lambda t: (t.end_date, t.title.lower()))[: self.config.max_results]
-        return tenders, skips
+        return tenders, skips, counts
 
-    def _read_endpoint(self, ep: Endpoint) -> tuple[list[Tender], str]:
+    def _read_endpoint(self, ep: Endpoint, counts: dict[str, int]) -> tuple[list[Tender], str]:
         """Returns the tenders read and a note (empty unless a later page failed and the result is partial)."""
         cfg, now = self.config, self._now()
         since = (now - timedelta(days=self.max_age_days)).strftime("%Y-%m-%dT%H:%M:%S")
         url: str | None = ep.url
         params: dict[str, Any] | None = {**ep.params, ep.since_param: since}
         out: list[Tender] = []
+        counts.update(pages=0, seen=0, dropped_date=0, dropped_filter=0, dropped_exclude=0, kept=0)
         for page in range(cfg.max_pages):
             if page:
                 self._sleep(cfg.request_delay_s)
@@ -245,10 +259,15 @@ class OcdsTenderSource:
                     raise RuntimeError(f"HTTP {resp.status_code}")
                 return out, f"partial: HTTP {resp.status_code} on page {page + 1}"  # keep what was read, say so
             body = resp.json()
+            counts["pages"] += 1
             for release in body.get("releases") or []:
+                counts["seen"] += 1
                 t = apply_filters(release, ep, cfg.filters, now)
-                if t:
+                if isinstance(t, str):
+                    counts[t] += 1
+                else:
                     out.append(t)
+                    counts["kept"] += 1
             url, params = (body.get("links") or {}).get("next"), None  # the next link carries its own query
             if not url:
                 break

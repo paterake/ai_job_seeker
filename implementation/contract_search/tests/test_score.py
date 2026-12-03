@@ -97,3 +97,13 @@ def test_actor_stated_ir35_is_honoured(profile, policy):
     lst = make(desc="Great team.", contract_type="contract")
     lst.raw = {"ir35": "inside"}
     assert score(lst, profile, policy).ir35 == "inside"
+
+
+def test_contract_type_map_normalises_each_element_and_contract_wins(policy, profile):
+    def run(ct):
+        return score_listing(make(desc="Great team", contract_type=ct), profile, policy, max_age_days=14, now=NOW)
+    assert run("contractor").listing.contract_type == "contractor" and not isinstance(run("contractor"), str)
+    assert run("full_time") == "contract type permanent"
+    assert not isinstance(run("full_time, contractor"), str)
+    assert not isinstance(run("contract/temporary"), str)   # Lorien's joined form
+    assert run("zero_hours") == "no contract signal"      # unmapped values pass through

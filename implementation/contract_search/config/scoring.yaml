@@ -5,6 +5,17 @@
 require_contract: true                # drop listings with no contract signal
 blocked_contract_types: ["permanent", "part_time"]   # dropped unless a strong contract pattern matches
 
+# Source-specific employment types (schema.org employmentType, Apify actors) to the two values the rules above read.
+# A listing's types, separated by comma or slash (e.g. `CONTRACT/TEMPORARY`), are each mapped; "contract" wins if any maps to it. Unmapped values pass through.
+contract_type_map:
+  contractor: contract
+  contract: contract
+  temporary: contract
+  interim: contract
+  freelance: contract
+  full_time: permanent
+  permanent: permanent
+
 # Strong signals that the engagement is a contract (day rate, IR35, fixed-term contract).
 contract_patterns:
   - '\bir35\b'

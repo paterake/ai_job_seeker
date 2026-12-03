@@ -55,7 +55,7 @@ actors:
 
   indeed:
     actor: "unfenced-group~indeed-uk-scraper"   # LIMITED_PERMISSIONS; about $0.0008 a job, so keep maxItems small
-    query_field: query                          # this actor takes one string, so only the first profile query is sent
+    query_field: query                          # this actor takes one string, so each profile query (up to max_queries) is its own run
     query_as: scalar
     query_suffix: " contract"
     location_field: location

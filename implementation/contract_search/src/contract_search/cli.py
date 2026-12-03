@@ -56,6 +56,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     md, js = write_outputs(result, profile, Path(args.output_dir))
     print(f"Fetched {result.fetched}; kept {len(result.shortlist)}; dropped {result.drops or 'none'}")
+    for src, stages in result.funnel.items():
+        print(f"FUNNEL {src}: " + ", ".join(f"{k}={v}" for k, v in stages.items()))
     for name, reason in result.skips:
         print(f"SKIP {name}: {reason}")
     print(f"Wrote {md}\nWrote {js}")

@@ -35,6 +35,7 @@ def default_profile_path(profile_dir: Path = PROFILE_DIR) -> Path:
 _SCORING_KEYS = {
     "require_contract": bool,
     "blocked_contract_types": list,
+    "contract_type_map": dict,
     "contract_patterns": list,
     "day_rate_pattern": str,
     "contract_title_patterns": list,
@@ -68,6 +69,7 @@ _DAY_RATE_KEYS = {"floor", "inside_target", "ideal"}
 class Scoring:
     require_contract: bool
     blocked_contract_types: frozenset[str]
+    contract_type_map: dict[str, str]
     contract_patterns: tuple[re.Pattern, ...]
     day_rate: re.Pattern
     contract_title_patterns: tuple[re.Pattern, ...]
@@ -149,9 +151,13 @@ def load_scoring(path: str | Path = DEFAULT_SCORING_CFG) -> Scoring:
     _check_keys(f"{path} weights", weights, _WEIGHT_KEYS, _WEIGHT_KEYS)
     if not all(isinstance(v, int) and not isinstance(v, bool) for v in weights.values()):
         raise ConfigError(f"{path}: every weight must be an int")
+    type_map = raw["contract_type_map"]
+    if not all(isinstance(k, str) and isinstance(v, str) for k, v in type_map.items()):
+        raise ConfigError(f"{path}: contract_type_map must map strings to strings")
     return Scoring(
         require_contract=raw["require_contract"],
         blocked_contract_types=frozenset(str(x).lower() for x in raw["blocked_contract_types"]),
+        contract_type_map={k.strip().lower(): v.strip().lower() for k, v in type_map.items()},
         contract_patterns=_patterns("contract_patterns", raw["contract_patterns"]),
         day_rate=_patterns("day_rate_pattern", [raw["day_rate_pattern"]])[0],
         contract_title_patterns=_patterns("contract_title_patterns", raw["contract_title_patterns"]),

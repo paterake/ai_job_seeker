@@ -26,13 +26,13 @@ from usp.objects.sitemap import AbstractIndexSitemap
 from usp.tree import sitemap_from_str
 
 from contract_search.config import CONFIG_DIR, ConfigError, Profile
-from contract_search.sources import SourceTag
+from contract_search.sources import Counts, SourceTag
 
 DEFAULT_AGENCY_CFG = CONFIG_DIR / "agencies.yaml"
 _TOP_KEYS = {"user_agent", "request_timeout_s", "default_crawl_delay_s", "max_pages_per_site",
              "max_child_sitemaps_per_site", "sites"}
 _SITE_KEYS = {"sitemap", "job_url_pattern"}
-_SITE_OPTIONAL = {"enabled", "skip_reason"}
+_SITE_OPTIONAL = {"enabled", "skip_reason", "title_slug_exclude", "slug_filter"}
 
 
 @dataclass(frozen=True)
@@ -42,6 +42,8 @@ class AgencySite:
     job_url_pattern: str
     enabled: bool = True
     skip_reason: str = ""
+    title_slug_exclude: tuple[str, ...] = ()  # slug terms (hyphenated, lower case) that drop a URL
+    slug_filter: bool = True                  # False: the site's slugs lack the title, so no include filter
 
 
 @dataclass(frozen=True)
@@ -71,13 +73,23 @@ def load_agency_config(path: str | Path = DEFAULT_AGENCY_CFG) -> AgencyConfig:
             raise ConfigError(f"{path} sites.{name}: enabled is a boolean")
         if not enabled and not skip_reason:
             raise ConfigError(f"{path} sites.{name}: enabled: false needs a skip_reason")
+        exclude, slug_filter = block.get("title_slug_exclude", []), block.get("slug_filter", True)
+        if not isinstance(exclude, list) or not all(isinstance(x, str) and x for x in exclude):
+            raise ConfigError(f"{path} sites.{name}: title_slug_exclude is a list of non-empty strings")
+        if not isinstance(slug_filter, bool):
+            raise ConfigError(f"{path} sites.{name}: slug_filter is a boolean")
         try:
             re.compile(block["job_url_pattern"])
         except re.error as e:
             raise ConfigError(f"{path} sites.{name}: job_url_pattern is not a regex: {e}") from e
-        sites.append(AgencySite(name, str(block["sitemap"]), str(block["job_url_pattern"]), enabled, skip_reason))
+        sites.append(AgencySite(name, str(block["sitemap"]), str(block["job_url_pattern"]), enabled, skip_reason,
+                                 tuple(_slugify(x) for x in exclude), slug_filter))
     return AgencyConfig(str(raw["user_agent"]), int(raw["request_timeout_s"]), float(raw["default_crawl_delay_s"]),
                         int(raw["max_pages_per_site"]), int(raw["max_child_sitemaps_per_site"]), tuple(sites))
+
+
+def _slugify(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
 class _SiteSkip(Exception):
@@ -244,21 +256,24 @@ class AgencySource:
         self.config, self.max_age_days, self._now = config, max_age_days, now
         self.client = _Client(config, session or requests.Session(), sleep, clock)
 
-    def gather(self, profile: Profile) -> tuple[list[JobListing], list[tuple[str, str]]]:
+    def gather(self, profile: Profile) -> tuple[list[JobListing], list[tuple[str, str]], Counts]:
         listings: list[JobListing] = []
         skips: list[tuple[str, str]] = []
+        counts: Counts = {}
+        include = tuple(dict.fromkeys(_slugify(t) for t in profile.title_weights))
         for site in self.config.sites:
             label = f"agency:{site.name}"
             if not site.enabled:
                 skips.append((label, site.skip_reason))
                 continue
+            counts[label] = site_counts = {}
             try:
-                listings.extend(self._read_site(site))
+                listings.extend(self._read_site(site, include, site_counts))
             except _SiteSkip as e:
                 skips.append((label, str(e)[:200]))
             except Exception as e:  # noqa: BLE001 - a site failure is a skip, never an aborted run
                 skips.append((label, f"{type(e).__name__}: {str(e)[:160]}"))
-        return listings, skips
+        return listings, skips, counts
 
     def _sitemap_pages(self, url: str) -> tuple[list[tuple[str, datetime | None]], list[str]]:
         resp = self.client.get(url)
@@ -270,7 +285,7 @@ class AgencySource:
                  for p in tree.all_pages()]
         return pages, children
 
-    def _read_site(self, site: AgencySite) -> list[JobListing]:
+    def _read_site(self, site: AgencySite, include: tuple[str, ...], counts: dict[str, int]) -> list[JobListing]:
         cfg = self.config
         pages, children = self._sitemap_pages(site.sitemap)
         if len(children) > cfg.max_child_sitemaps_per_site:
@@ -282,8 +297,20 @@ class AgencySource:
                 continue  # one bad child does not drop the site; no pages at all is reported below
         pattern = re.compile(site.job_url_pattern)
         jobs = [(u, d) for u, d in pages if pattern.search(u)]
+        counts.update(urls=len(jobs), dropped_exclude=0, dropped_slug=0, fetched=0, kept=0)
         if not jobs:
             raise _SiteSkip("no sitemap URL matches job_url_pattern")
+        # The slug filter runs before any page fetch, so max_pages_per_site is spent on candidate pages.
+        slug = lambda u: f"-{_slugify(urlsplit(u).path)}-"  # noqa: E731  (hyphen-bounded: whole slug words only)
+        candidates = [j for j in jobs if not any(f"-{x}-" in slug(j[0]) for x in site.title_slug_exclude)]
+        counts["dropped_exclude"] = len(jobs) - len(candidates)
+        if site.slug_filter:
+            matched = [j for j in candidates if any(f"-{t}-" in slug(j[0]) for t in include)]
+            counts["dropped_slug"] = len(candidates) - len(matched)
+            candidates = matched
+        if not candidates:
+            raise _SiteSkip("no job URL matches slug filter")
+        jobs = candidates
         cutoff = self._now() - timedelta(days=self.max_age_days)
         jobs = [(u, d) for u, d in jobs if d is None or d >= cutoff]
         dated = sorted((j for j in jobs if j[1] is not None), key=lambda j: j[1], reverse=True)
@@ -300,6 +327,7 @@ class AgencySource:
                 raise
             except requests.RequestException:
                 continue
+            counts["fetched"] += 1
             if resp.status_code != 200:
                 continue
             try:
@@ -309,6 +337,7 @@ class AgencySource:
             posting = next(iter(_job_postings(data)), None)
             if posting:
                 listings.append(to_listing(site.name, url, posting))
+                counts["kept"] += 1
         if not listings:
             raise _SiteSkip(f"no JobPosting JSON-LD read from {len(chosen)} pages fetched")
         return listings

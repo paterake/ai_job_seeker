@@ -13,8 +13,8 @@ max_results: 25                  # tenders kept in the Tenders section, soonest 
 filters:
   stages: ["active"]             # tender.status values kept
   min_tender_end_days: 1         # tender.tenderPeriod.endDate must be at least this many days ahead
-  cpv_prefixes: ["72", "73"]     # IT services; research and development (CPV, any classification on the tender)
-  keywords:                      # whole-word, case-insensitive, in the title (descriptions match too much)
+  cpv_prefixes: ["72", "73"]     # IT services; research and development (CPV): a supporting reason shown in "Matched", never enough alone
+  keywords:                      # a tender needs one: whole-word, case-insensitive, in the title (descriptions match too much)
     - "data"
     - "AI"
     - "artificial intelligence"
@@ -22,6 +22,12 @@ filters:
     - "analytics"
     - "generative"
     - "LLM"
+  title_exclude:                 # whole-word, case-insensitive, in the title; any hit drops the tender ("Data Centres" is not data work)
+    - "Data Centre"
+    - "Data Centres"
+    - "Maintenance"
+    - "Construction"
+    - "Structural"
 
 endpoints:
   contracts_finder:

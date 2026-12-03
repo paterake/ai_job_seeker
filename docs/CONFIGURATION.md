@@ -11,8 +11,8 @@ config file lives in `implementation/job_seeker/config/`, except the contract se
 | [search.yaml](../implementation/job_seeker/config/search.yaml) | yes | Job sources and generic ingest filters |
 | [exclusions.yaml](../implementation/job_seeker/config/exclusions.yaml) | yes | Hard-block policy for match |
 | `profile/<candidate>.yaml` | **no** (gitignored PII) | The candidate profile |
-| `agencies.yaml` | yes | Opt-in recruitment-agency sites read with `--agencies`: `user_agent`, `request_timeout_s`, `default_crawl_delay_s` (minimum gap between requests to one host; a longer robots `Crawl-delay` wins), `max_pages_per_site`, `max_child_sitemaps_per_site`, and per site `sitemap`, `job_url_pattern`, `enabled` and `skip_reason`. There is no age key: the cut-off reuses `max_age_days` from `search.yaml` |
-| `tenders.yaml` | yes | Opt-in UK public-sector tenders read with `--tenders`: `user_agent`, `request_timeout_s`, `request_delay_s`, `max_pages` (per endpoint), `max_results`; `filters` (`stages`, `min_tender_end_days`, `cpv_prefixes`, `keywords`); and per endpoint `url`, `paging` (`links_next`), `since_param`, `params`, optional `notice_url`, `enabled`, `skip_reason`. There is no age key: the window reuses `max_age_days` from `search.yaml` |
+| `agencies.yaml` | yes | Opt-in recruitment-agency sites read with `--agencies`: `user_agent`, `request_timeout_s`, `default_crawl_delay_s` (minimum gap between requests to one host; a longer robots `Crawl-delay` wins), `max_pages_per_site`, `max_child_sitemaps_per_site`, and per site `sitemap`, `job_url_pattern`, `enabled` and `skip_reason`, plus optional `title_slug_exclude` (slug terms that drop a URL) and `slug_filter` (default true; false turns off the include filter for a site whose URL slugs lack the job title). There is no age key: the cut-off reuses `max_age_days` from `search.yaml` |
+| `tenders.yaml` | yes | Opt-in UK public-sector tenders read with `--tenders`: `user_agent`, `request_timeout_s`, `request_delay_s`, `max_pages` (per endpoint), `max_results`; `filters` (`stages`, `min_tender_end_days`, `cpv_prefixes`, `keywords`, `title_exclude`); and per endpoint `url`, `paging` (`links_next`), `since_param`, `params`, optional `notice_url`, `enabled`, `skip_reason`. There is no age key: the window reuses `max_age_days` from `search.yaml` |
 | `output/` | **no** (gitignored) | Every generated artefact, plus the applied-jobs store |
 
 Tracked config never contains secrets or candidate facts. `backend.yaml` does carry an absolute
@@ -134,7 +134,7 @@ undeclared or missing key.
 | File | Tracked in git | Owns |
 |---|---|---|
 | `search.yaml` | yes | Job sources (Adzuna, Reed; The Muse is disabled because it returns 403 without a key) and the age filter (14 days) |
-| `scoring.yaml` | yes | Contract, day-rate, IR35 and remote patterns (case-insensitive regexes over title and description), the valid `target.remote` modes (`remote_modes`) and which of them skip the location-free query pass (`remote_modes_without_location_pass`), the yearly-salary threshold and its contract and permanent wording (`yearly_salary_min`, `yearly_salary_contract_patterns`, `yearly_salary_permanent_patterns`), the hybrid wording that cancels a text-read remote (`hybrid_patterns`), required-clearance patterns (`clearance_patterns`), the lowest figure read as a day rate rather than an hourly one (`day_rate_plausible_min`), default `blocked_title_phrases` and `seniority_phrases`, and the score weights |
+| `scoring.yaml` | yes | Contract, day-rate, IR35 and remote patterns (case-insensitive regexes over title and description), the valid `target.remote` modes (`remote_modes`) and which of them skip the location-free query pass (`remote_modes_without_location_pass`), the yearly-salary threshold and its contract and permanent wording (`yearly_salary_min`, `yearly_salary_contract_patterns`, `yearly_salary_permanent_patterns`), the hybrid wording that cancels a text-read remote (`hybrid_patterns`), required-clearance patterns (`clearance_patterns`), the lowest figure read as a day rate rather than an hourly one (`day_rate_plausible_min`), default `blocked_title_phrases` and `seniority_phrases`, `contract_type_map` (source employment types to `contract` or `permanent`, applied before `blocked_contract_types`; a list such as `full_time, contractor` or `contract/temporary` maps each element and `contract` wins), and the score weights |
 | `profile/<candidate>.yaml` | **no** (gitignored PII) | Identity, `skills`, and `target`: `queries` (one ingest pass each), `title_weights` (best phrase found in the title sets the title score, 1-100), `locations`, `remote`. Optional: `day_rate` (`floor`, `inside_target`, `ideal`, which must satisfy floor <= inside_target <= ideal; absent means no rate rule), `clearance_held` (default false; true removes the clearance penalty), and `blocked_title_phrases` / `seniority_phrases` (absent uses the `scoring.yaml` lists; present replaces them, so a graduate candidate can allow "graduate") |
 | `apify.yaml` | yes | Opt-in Apify actors (CWJobs, JobServe, Indeed, Jobsite): actor ids, input templates, the output-field mapping (a dotted path reads nested output, e.g. `location.raw`), per-actor `query_as` (`list` or `scalar`), `location_as` (`string` or `list`), `enabled` and `skip_reason`, `max_queries`, polling and wait limits |
 | `output/` | **no** (gitignored) | `latest_shortlist.{md,json}` plus a timestamped copy in `_archive/` |
@@ -146,15 +146,14 @@ neither in a target location nor remote. Adverts that say hybrid or name days on
 changes the score (outside +20, inside -30) and is `unstated` when the advert does not say; required security
 clearance (SC, NPPV, DV) costs 20 (`clearance_required`) unless the profile sets `clearance_held`. With a profile `day_rate`, a stated day rate (advert text, else a salary field
 between `day_rate_plausible_min` and `yearly_salary_min`) whose top figure is under `floor` drops the listing; an
-inside-IR35 top rate under `inside_target` costs 10; a top rate of `ideal` or more adds 5. An unstated rate is never dropped. Apify sends only the first `max_queries` profile queries, so
+inside-IR35 top rate under `inside_target` costs 10; a top rate of `ideal` or more adds 5. An unstated rate is never dropped. Apify sends only the first `max_queries` profile queries (a `scalar` actor such as Indeed makes one run per query, deduped by listing id), so
 keep the queries you most want from CWJobs and JobServe first.
 
 `--apify` adds CWJobs, JobServe and Indeed through Apify. It needs `APIFY_API_TOKEN` in the environment (set with
-`secret-set`) and spends Apify credit: the free plan has $5 a month, and a run with three queries costs about
-$0.25-0.30. Without the token, or if Apify refuses a call, each actor is recorded as a skip and the run goes on. A run
+`secret-set`) and spends Apify credit: the free plan has $5 a month, and one `--apify` search measured about $0.18 on 2026-12-03
+(Indeed 3 x $0.0089, JobServe $0.128, CWJobs $0.028). Without the token, or if Apify refuses a call, each actor is recorded as a skip and the run goes on. A run
 that outlives `max_wait_s` is aborted. Use only actors with limited permissions: an actor that asks for full access
-to the Apify account does not belong in `apify.yaml`. An actor whose query field takes one string (`query_as: scalar`, as Indeed does) receives only the
-first profile query plus its suffix, so the other queries are not searched on that board. Indeed costs about $0.0008 a job; the live check
+to the Apify account does not belong in `apify.yaml`. An actor whose query field takes one string (`query_as: scalar`, as Indeed does) gets one run per profile query (up to `max_queries`), and rows are deduped by listing id. A failed query is a SKIP for that query and the other queries still run. Indeed costs about $0.0008 a job; the live check
 of one run at `maxItems: 10` measured $0.0089. Jobsite is configured but switched off (`enabled: false`): its actor needs
 residential proxies, which the free Apify plan does not include, so `--apify` prints a SKIP line with the configured reason and spends
 nothing; its field mapping has never run. Indeed has no scalar contract-type field, so `contract_type` stays empty and the contract signal comes
@@ -167,8 +166,7 @@ APIs of Contracts Finder and Find a Tender (public, no key). Live check 2026-12-
 `https://www.find-tender.service.gov.uk/api/1.0/ocdsReleasePackages` answer HTTP 200 JSON, take `stages=tender`, `limit` and a window start
 (`publishedFrom` / `updatedFrom`), return `links.next` while more pages exist, and send no rate-limit headers. Paging therefore follows `links.next`,
 bounded by `max_pages`. Filters run client-side (Contracts Finder has no keyword filter): `tender.status` in `stages`; `tenderPeriod.endDate` at least
-`min_tender_end_days` ahead; and a CPV prefix (any `CPV` classification on the tender) or a whole-word keyword in the title. The CPV and keyword tests
-are alternatives (CPV 72/73 alone was about 1 in 60 recent notices). Tenders are not roles: no day-rate or IR35
+`min_tender_end_days` ahead; and a whole-word, case-insensitive keyword in the title is required; a title holding any `title_exclude` word is dropped; a CPV prefix is only a supporting reason shown in Matched and never qualifies a tender alone. Tenders are not roles: no day-rate or IR35
 scoring. They appear in a separate "Tenders" section of `latest_shortlist.md`, soonest closing first, capped by `max_results` (not by `--top`), and in
 `latest_tenders.json` (plus an archive copy); `latest_shortlist.json` stays a top-level array, unchanged. Under `--dry-run` the tender endpoints are
 not called: the run prints `SKIP tenders: dry-run (no API calls)` and writes no tenders file. A live `--tenders` run always rewrites `latest_tenders.json` (an empty array when nothing matched or every endpoint was skipped), so an earlier run's file never looks current. A later page answering a non-200 status keeps the tenders already read and records `SKIP tenders:<endpoint>: partial: HTTP <status> on page <n>`; any other error on a later page (timeout, connection error, bad JSON) drops that endpoint as a skip. A refusing or failing endpoint is a
@@ -177,9 +175,9 @@ fetch or filter). Notice pages answer curl with 403 (bot protection) but are ord
 
 `--agencies` (config `--agencies-config`, default `config/agencies.yaml`) reads recruitment-agency sites without any API: for
 each enabled site it checks `robots.txt`, reads the sitemap (one level of child sitemaps, at most
-`max_child_sitemaps_per_site`), keeps URLs matching `job_url_pattern`, drops those whose `lastmod` is older than `max_age_days`
+`max_child_sitemaps_per_site`), keeps URLs matching `job_url_pattern`, keeps those whose URL slug carries a `title_weights` phrase of the profile (whole slug words; `slug_filter: false` skips this) and none of the site's `title_slug_exclude` terms (nothing left is `SKIP ... no job URL matches slug filter`), drops those whose `lastmod` is older than `max_age_days`
 (undated URLs are kept, after the dated ones), fetches the newest `max_pages_per_site` pages and reads their schema.org
-`JobPosting` JSON-LD. Every request is refused if robots.txt disallows it and is spaced by the larger of the robots `Crawl-delay`
+`JobPosting` JSON-LD (the slug filter runs before any page is fetched, so the page budget goes to candidate pages). Every request is refused if robots.txt disallows it and is spaced by the larger of the robots `Crawl-delay`
 and `default_crawl_delay_s`, so a run takes about pages times that delay per site. A disabled, refused, unreachable or empty site is a
 `SKIP agency:<site>: <reason>` line and the run goes on. Live check on 2026-12-03 (a normal client): Sanderson
 (`sandersonplc.com`, robots `Crawl-delay: 10`), SR2 (`sr2rec.com`) and Lorien (`lorienglobal.com`) are on and yield
@@ -189,4 +187,6 @@ its job pages carry no JobPosting (only BreadcrumbList). Tenth Revolution is lis
 JobPosting on its pages; its RSS feed answers a normal client but would need a different extraction. Lorien's terms forbid
 copying for commercial or business use: the operator chose to include it (anchor doc), and its robots.txt allows crawling.
 SR2 postings often carry no `hiringOrganization`, so their company is empty; many SR2 and Sanderson roles are not data or AI and
-are dropped by the scorer.
+are dropped by the scorer (the slug filter now keeps them from being fetched).
+
+Each opt-in source reports a funnel (`FUNNEL <source>: stage=count`, and a "Source funnel" table in `latest_shortlist.md`): agencies `urls`, `dropped_exclude`, `dropped_slug`, `fetched`, `kept`; Apify `runs`, `fetched`, `dropped_duplicate`, `kept`; tenders `pages`, `seen`, `dropped_date`, `dropped_filter`, `dropped_exclude`, `kept`; then the scoring outcomes (`dropped:<reason>`, `shortlisted`). Tenders need a title keyword (CPV alone no longer qualifies) and no `title_exclude` word.

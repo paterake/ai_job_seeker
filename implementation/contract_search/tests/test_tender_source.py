@@ -22,7 +22,7 @@ from ai_job_seeker.ingest import load_search_config
 NOW = datetime(2026, 12, 3, tzinfo=timezone.utc)
 PROFILE = Profile(name="T", queries=("data",), title_weights={"data": 1}, locations=("london",),
                   remote="hybrid_or_remote_ok", skills=("python",))
-FILTERS = TenderFilters(("active",), 1, ("72", "73"), ("data", "AI"))
+FILTERS = TenderFilters(("active",), 1, ("72", "73"), ("data", "AI"), ("Data Centre", "Data Centres", "Maintenance"))
 EP = Endpoint("ep", "http://x/ocds", "links_next", "since", {"limit": 2}, "http://x/Notice/{id}")
 
 
@@ -56,7 +56,7 @@ def cfg(max_pages=5, endpoints=(EP,)):
 def test_later_page_failure_is_a_partial_skip():
     pages = {"http://x/ocds": Resp(200, {"releases": [release()], "links": {"next": "http://x/p2"}})}  # p2 -> 404
     src = OcdsTenderSource(cfg(), 14, sleep=lambda s: None, now=lambda: NOW, session=FakeSession(pages))
-    tenders, skips = gather_sources([src], PROFILE)
+    tenders, skips, _ = gather_sources([src], PROFILE)
     assert len(tenders) == 1 and skips == [("tenders:ep", "partial: HTTP 404 on page 2")]
 
 
@@ -76,3 +76,16 @@ def test_shipped_config_loads_and_unknown_keys_fail(tmp_path):
     bad.write_text(DEFAULT_TENDER_CFG.read_text() + "extra: 1\n")
     with pytest.raises(ConfigError):
         load_tender_config(bad)
+
+
+def test_title_keyword_is_mandatory_and_exclusions_win_and_the_funnel_counts_them():
+    pages = {"http://x/ocds": Resp(200, {"releases": [
+        release("Managed Maintenance Service for Data Centres", ocid="o1"),
+        release("AI assurance platform", ocid="o2"),
+        release("Research services", cpv="73000000", ocid="o3"),          # CPV alone no longer qualifies
+        release("Data platform", end="2026-01-01T00:00:00Z", ocid="o4"),   # already closed
+    ]})}
+    src = OcdsTenderSource(cfg(), 14, sleep=lambda s: None, now=lambda: NOW, session=FakeSession(pages))
+    tenders, skips, counts = gather_sources([src], PROFILE)
+    assert [t.title for t in tenders] == ["AI assurance platform"] and "keyword AI" in tenders[0].matched
+    assert counts == {"tenders:ep": {"pages": 1, "seen": 4, "dropped_date": 1, "dropped_filter": 1, "dropped_exclude": 1, "kept": 1}}

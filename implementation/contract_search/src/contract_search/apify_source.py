@@ -19,7 +19,7 @@ import yaml
 from ai_job_seeker.ingest.schema import JobListing
 
 from contract_search.config import CONFIG_DIR, ConfigError, Profile
-from contract_search.sources import SourceTag
+from contract_search.sources import Counts, SourceTag
 
 DEFAULT_APIFY_CFG = CONFIG_DIR / "apify.yaml"
 TOKEN_ENV = "APIFY_API_TOKEN"
@@ -138,15 +138,21 @@ def _api_error(resp: requests.Response) -> str:
         return f"HTTP {resp.status_code}"
 
 
-def fetch_actor(cfg: ApifyConfig, actor: ApifyActor, profile: Profile, token: str) -> list[JobListing]:
-    """Start a run, poll until it ends, then read its dataset. A run that outlives max_wait_s is aborted."""
-    headers = {"Authorization": f"Bearer {token}"}
-    body = dict(actor.input)
+def _run_bodies(cfg: ApifyConfig, actor: ApifyActor, profile: Profile) -> list[tuple[str, dict[str, Any]]]:
+    """(label, request body) per run: one run with every query for a list actor, one run per query for a scalar actor."""
     queries = [q + actor.query_suffix for q in profile.queries[: cfg.max_queries]]
-    body[actor.query_field] = queries if actor.query_as == "list" else queries[0]
+    base = dict(actor.input)
     if profile.locations:
         loc = profile.locations[0].title()
-        body[actor.location_field] = [loc] if actor.location_as == "list" else loc
+        base[actor.location_field] = [loc] if actor.location_as == "list" else loc
+    if actor.query_as == "list":
+        return [(", ".join(queries), {**base, actor.query_field: queries})]
+    return [(q, {**base, actor.query_field: q}) for q in queries]
+
+
+def fetch_actor(cfg: ApifyConfig, actor: ApifyActor, body: dict[str, Any], token: str) -> list[JobListing]:
+    """Start a run, poll until it ends, then read its dataset. A run that outlives max_wait_s is aborted."""
+    headers = {"Authorization": f"Bearer {token}"}
     resp = requests.post(f"{cfg.base_url}/acts/{actor.actor}/runs", json=body, headers=headers,
                          timeout=cfg.request_timeout_s)
     if resp.status_code not in (200, 201):
@@ -179,21 +185,36 @@ def fetch_actor(cfg: ApifyConfig, actor: ApifyActor, profile: Profile, token: st
     return [to_listing(actor, it) for it in data if isinstance(it, dict)]
 
 
-def gather_apify(cfg: ApifyConfig, profile: Profile) -> tuple[list[JobListing], list[tuple[str, str]]]:
+def gather_apify(cfg: ApifyConfig, profile: Profile) -> tuple[list[JobListing], list[tuple[str, str]], Counts]:
     token = os.environ.get(TOKEN_ENV, "").strip()
     skips: list[tuple[str, str]] = [(a.name, a.skip_reason) for a in cfg.actors if not a.enabled]
     active = [a for a in cfg.actors if a.enabled]
     if not token:
-        return [], skips + [(a.name, f"{TOKEN_ENV} not set") for a in active]
+        return [], skips + [(a.name, f"{TOKEN_ENV} not set") for a in active], {}
     listings: list[JobListing] = []
+    counts: Counts = {}
     for actor in active:
-        try:
-            listings.extend(fetch_actor(cfg, actor, profile, token))
-        except (requests.RequestException, RuntimeError) as e:
-            skips.append((actor.name, str(e)[:200]))
-        except (KeyError, TypeError, AttributeError) as e:
-            skips.append((actor.name, f"unexpected response shape ({type(e).__name__})"))
-    return listings, skips
+        seen: set[str] = set()
+        c = counts[actor.name] = {"runs": 0, "fetched": 0, "dropped_duplicate": 0, "kept": 0}
+        for label, body in _run_bodies(cfg, actor, profile):
+            c["runs"] += 1
+            try:
+                found = fetch_actor(cfg, actor, body, token)
+            except (requests.RequestException, RuntimeError) as e:
+                skips.append((actor.name, f"{label}: {str(e)[:200]}" if actor.query_as == "scalar" else str(e)[:200]))
+                continue
+            except (KeyError, TypeError, AttributeError) as e:
+                skips.append((actor.name, f"unexpected response shape ({type(e).__name__})"))
+                continue
+            c["fetched"] += len(found)
+            for lst in found:  # a scalar actor's queries overlap; keep one row per source_id
+                if lst.source_id and lst.source_id in seen:
+                    c["dropped_duplicate"] += 1
+                    continue
+                seen.add(lst.source_id)
+                listings.append(lst)
+                c["kept"] += 1
+    return listings, skips, counts
 
 
 class ApifySource:
@@ -204,5 +225,5 @@ class ApifySource:
     def __init__(self, config: ApifyConfig) -> None:
         self.config = config
 
-    def gather(self, profile: Profile) -> tuple[list[JobListing], list[tuple[str, str]]]:
+    def gather(self, profile: Profile) -> tuple[list[JobListing], list[tuple[str, str]], Counts]:
         return gather_apify(self.config, profile)

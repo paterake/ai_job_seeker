@@ -34,7 +34,7 @@ def test_to_listing_maps_fields_rate_and_ir35():
 
 def test_missing_token_skips_every_actor(monkeypatch):
     monkeypatch.delenv(ap.TOKEN_ENV, raising=False)
-    listings, skips = ap.gather_apify(_two_actor_cfg(), PROFILE)
+    listings, skips, _ = ap.gather_apify(_two_actor_cfg(), PROFILE)
     assert listings == [] and {n for n, _ in skips} == {"cwjobs", "jobserve"}
 
 
@@ -54,7 +54,7 @@ def _cfg(max_wait=1):
 def test_apify_refusal_becomes_a_skip_not_an_abort(monkeypatch):
     monkeypatch.setenv(ap.TOKEN_ENV, "t")
     monkeypatch.setattr(ap.requests, "post", lambda *a, **k: Resp(403, {"error": {"type": "usage-limit", "message": "credit used up"}}))
-    listings, skips = ap.gather_apify(_cfg(), PROFILE)
+    listings, skips, _ = ap.gather_apify(_cfg(), PROFILE)
     assert listings == [] and all("usage-limit" in r for _, r in skips)
 
 
@@ -71,7 +71,7 @@ def test_run_is_started_polled_and_read(monkeypatch):
     monkeypatch.setenv(ap.TOKEN_ENV, "t")
     monkeypatch.setattr(ap.requests, "post", post)
     monkeypatch.setattr(ap.requests, "get", get)
-    listings, skips = ap.gather_apify(_cfg(), PROFILE)
+    listings, skips, _ = ap.gather_apify(_cfg(), PROFILE)
     assert skips == [] and len(listings) == 2          # one per actor
     body = next(c[2] for c in calls if c[0] == "POST" and "cwjobs" in c[1])
     assert body["searchQueries"] == ["data architect contract"] and body["location"] == "London"
@@ -88,7 +88,7 @@ def test_slow_run_is_aborted_and_skipped(monkeypatch):
     monkeypatch.setattr(ap.requests, "post", post)
     monkeypatch.setattr(ap.requests, "get", lambda *a, **k: Resp(200, {"data": {"status": "RUNNING"}}))
     monkeypatch.setattr(ap.time, "sleep", lambda s: None)
-    listings, skips = ap.gather_apify(_cfg(max_wait=-1), PROFILE)
+    listings, skips, _ = ap.gather_apify(_cfg(max_wait=-1), PROFILE)
     assert listings == [] and len(aborted) == 2 and all("aborted" in r for _, r in skips)
 
 
@@ -105,7 +105,7 @@ def test_queries_are_capped_by_config(monkeypatch):
 def test_malformed_start_reply_is_a_skip(monkeypatch):
     monkeypatch.setenv(ap.TOKEN_ENV, "t")
     monkeypatch.setattr(ap.requests, "post", lambda *a, **k: Resp(201, {}))
-    listings, skips = ap.gather_apify(_cfg(), PROFILE)
+    listings, skips, _ = ap.gather_apify(_cfg(), PROFILE)
     assert listings == [] and all("unexpected response shape" in r for _, r in skips)
 
 
@@ -118,7 +118,7 @@ def test_failed_abort_is_reported(monkeypatch):
     monkeypatch.setattr(ap.requests, "post", post)
     monkeypatch.setattr(ap.requests, "get", lambda *a, **k: Resp(200, {"data": {"status": "RUNNING"}}))
     monkeypatch.setattr(ap.time, "sleep", lambda s: None)
-    _, skips = ap.gather_apify(_cfg(max_wait=-1), PROFILE)
+    _, skips, _ = ap.gather_apify(_cfg(max_wait=-1), PROFILE)
     assert all("abort request failed" in r for _, r in skips)
 
 
@@ -136,3 +136,24 @@ def test_disabled_actor_is_skipped_with_its_reason_with_or_without_a_token(monke
     monkeypatch.setenv(ap.TOKEN_ENV, "t")
     monkeypatch.setattr(ap.requests, "post", lambda *a, **k: Resp(500, {}))
     assert ap.gather_apify(cfg, PROFILE)[1][0] == ("off", "no proxies")
+
+
+def test_scalar_actor_runs_once_per_query_dedupes_and_survives_a_failed_query(monkeypatch):
+    bodies = []
+    def post(url, json=None, headers=None, timeout=None):
+        bodies.append(json)
+        if json["query"] == "b contract":
+            return Resp(500, {})
+        return Resp(201, {"data": {"id": "r1", "defaultDatasetId": "d1", "status": "SUCCEEDED"}})
+    def get(url, params=None, headers=None, timeout=None):
+        return Resp(200, [{"id": "same", "title": "t"}, {"id": f"u{len(bodies)}", "title": "t"}])
+    profile = Profile(name="T", queries=("a", "b", "c", "d"), title_weights={"a": 5}, locations=("london",),
+                      remote="any", skills=("aws",))
+    monkeypatch.setenv(ap.TOKEN_ENV, "t")
+    monkeypatch.setattr(ap.requests, "post", post)
+    monkeypatch.setattr(ap.requests, "get", get)
+    cfg = ap.ApifyConfig("http://x", 1, 0, 1, 3, (_actor(query_as="scalar", fields={**{k: k for k in ap._FIELD_KEYS}, "id": "id"}),))
+    listings, skips, counts = ap.gather_apify(cfg, profile)
+    assert [b["query"] for b in bodies] == ["a contract", "b contract", "c contract"]
+    assert counts == {"x": {"runs": 3, "fetched": 4, "dropped_duplicate": 1, "kept": 3}}
+    assert len(listings) == 3 and len(skips) == 1 and skips[0][1].startswith("b contract:")

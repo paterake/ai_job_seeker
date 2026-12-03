@@ -33,6 +33,16 @@ def _any(patterns, text: str) -> bool:
     return any(p.search(text) for p in patterns)
 
 
+def normalise_contract_type(raw: str | None, type_map: dict[str, str]) -> str | None:
+    """Map each type (separated by comma or slash, as sources join several) through `type_map`; "contract" wins if any element maps to it."""
+    if not raw:
+        return raw
+    mapped = [type_map.get(e.strip(), e.strip()) for e in re.split(r"[,/]", raw) if e.strip()]
+    if "contract" in mapped:
+        return "contract"
+    return mapped[0] if mapped else raw
+
+
 def score_listing(
     listing: JobListing,
     profile: Profile,
@@ -60,12 +70,13 @@ def score_listing(
     if title_weight == 0:
         return "title not in target roles"
 
+    contract_type = normalise_contract_type(listing.contract_type, policy.contract_type_map)
     rate_match = policy.day_rate.search(text)
     strong_contract = rate_match is not None or _any(policy.contract_patterns, text)
     title_contract = _any(policy.contract_title_patterns, listing.title or "")
-    is_contract = listing.contract_type == "contract" or strong_contract or title_contract
-    if listing.contract_type in policy.blocked_contract_types and not (strong_contract or title_contract):
-        return f"contract type {listing.contract_type}"
+    is_contract = contract_type == "contract" or strong_contract or title_contract
+    if contract_type in policy.blocked_contract_types and not (strong_contract or title_contract):
+        return f"contract type {contract_type}"
     if policy.require_contract and not is_contract:
         return "no contract signal"
 
