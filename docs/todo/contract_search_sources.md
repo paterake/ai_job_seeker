@@ -9,7 +9,7 @@ guarantees live in [INTENT.md](../../ai_context/project/INTENT.md), config in
 
 ## Resume (start here)
 
-- From `docs/todo/contract_search_sources.md`: Items 3, 5 and 6 are DONE; continue with item 4 (the SKILL.md DECISION to the relay) → "Still Todo"
+- From `docs/todo/contract_search_sources.md`: Items 1-3, 5 and 6 are DONE; item 4 → "Still Todo": BLOCKED: the one batched DECISION (SKILL.md wording, Jobsite paid plan) needs the operator's answer through a relay, and relay ai-job-seeker-6b is gone (see Director handoff). Do not change SKILL.md or turn Jobsite on before that answer.
 
 ## Session start prompt
 
@@ -52,9 +52,9 @@ guarantees live in [INTENT.md](../../ai_context/project/INTENT.md), config in
 | 1 | Indeed (`unfenced-group~indeed-uk-scraper`, fallback `totaka~indeed-uk-jobs-scraper`) and Jobsite (`abotapi~jobsite-co-uk-scraper`, fallbacks `shahidirfan~jobsite-co-uk-jobs-scraper`, `memo23~jobsite-scraper`) as actor entries in `config/apify.yaml`; one small live `--apify` run to confirm field mapping and measure cost per run; record cost and the Jobsite/CWJobs overlap in docs/CONFIGURATION.md | config | DONE for Indeed (live run confirmed mapping and cost); Jobsite configured but off (free plan has no residential proxies); overlap not measured |
 | 2 | Agency source: one documented source contract and facade, sites registered in config; schema.org JobPosting JSON-LD from sitemap-listed pages with maintained libraries (or a recorded reason); robots.txt and crawl delays honoured; pages per site per run bounded, recent lastmod only; a failing site is a recorded SKIP; opt-in flag | code | DONE: opt-in `--agencies`; Sanderson, SR2, Lorien on and read live (10 JobPostings each, bounded run); Harnham and Tenth Revolution off with reasons (see Gotchas); commit SHA: ab94bd1 |
 | 3 | Tenders source: Contracts Finder and Find a Tender OCDS, filters (active, future tender end date, CPV 72/73, data/AI keywords) in config, separate shortlist section, opt-in flag | code | DONE: `--tenders`, `config/tenders.yaml`, `tender_source.py`, generic `Source[T]` facade; live run gave 4 tenders, all from Find a Tender; Contracts Finder gave 0 (measured, see Gotchas); the bad-endpoint SKIP path was proven live (`SKIP tenders:find_a_tender: RuntimeError: HTTP 404`, exit 0); 3 shortlisted notices spot-checked; commit SHA: fae1935 |
-| 4 | Docs currency in each change: INTENT.md (Owns/Delegates/scope), docs/CONFIGURATION.md, ai_context/project/ASSISTANTS.md, backlog. SKILL.md description change is kept first-hand (Charter (c)): batched as one DECISION | text | open |
-| 5 | End: one live run with all sources on; report counts, SKIPs and Apify spend | - | DONE: run inside item 6 (see "Item 5 findings") |
-| 6 | Relevance: per-source funnel, agency URL-slug filter, `contract_type_map`, Indeed one run per query, tender title-keyword and `title_exclude`; then one live run with all sources on | code | DONE: see "Item 5 findings"; commit SHA: (director to fill) |
+| 4 | Docs currency in each change: INTENT.md (Owns/Delegates/scope), docs/CONFIGURATION.md, ai_context/project/ASSISTANTS.md, backlog. SKILL.md description change is kept first-hand (Charter (c)): batched as one DECISION | text | BLOCKED: operator DECISION open (see "Pending DECISION"); docs DONE in each slice |
+| 5 | End: one live run with all sources on; report counts, SKIPs and Apify spend | - | DONE: director run on bd67fce (see "Item 5 findings") |
+| 6 | Relevance: per-source funnel, agency URL-slug filter, `contract_type_map`, Indeed one run per query, tender title-keyword and `title_exclude`; then one live run with all sources on | code | DONE: see "Item 5 findings"; commit SHA: bd67fce |
 
 ## Item 1 findings (2026-12-03, live, no entries shipped)
 
@@ -69,8 +69,8 @@ guarantees live in [INTENT.md](../../ai_context/project/INTENT.md), config in
 - Jobsite fails on the free plan: run LClwN0hXCECg1Xxxu FAILED, "residential proxies are unavailable on this run
   (Apify free plans do not include them)", status 403 from the backup route, cost $0.02. Not topped up (Charter (c)).
   It stays a SKIP until a paid plan or own proxy is chosen by the operator.
-- Next: a code slice for `apify_source.py` (per-actor scalar query and list location shape, dotted paths for nested
-  fields) with tests, then the two config entries and docs. Not done here: the design assumed no code change.
+- Next (done in 7d3e154): a code slice for `apify_source.py` (per-actor scalar query and list location shape, dotted
+  paths for nested fields) with tests, then the two config entries and docs. The design had assumed no code change.
 
 ## Item 5 findings (2026-12-03, live)
 
@@ -79,6 +79,14 @@ guarantees live in [INTENT.md](../../ai_context/project/INTENT.md), config in
 - Lorien's raw employmentType is `CONTRACT/TEMPORARY` (slash-joined), so `contract_type_map` splits on comma and slash.
 - Apify spend, one search: Indeed 3 x $0.0089, JobServe $0.128, CWJobs $0.0284, total $0.183 (about 27 searches on the $5/month plan, if nothing else uses it). JobServe is 70% of it.
 - Behaviour change: listings whose type maps to `permanent` now drop under `blocked_contract_types` unless a contract signal is present.
+  For Reed and Adzuna this changes only the drop reason: such a listing with no contract wording was already dropped as "no contract signal".
+- Director's final run on main bd67fce (`zsh -ic`, `run --apify --agencies --tenders`, exit 0): fetched 1562, kept 25. Top 25 by source:
+  Adzuna 10, JobServe 6, Reed 3, CWJobs 2, Sanderson 1, Lorien 1, SR2 1, Indeed 1. Tenders section: 1 (University of Edinburgh,
+  "Public Affairs Services - Data Lab"). SKIPs: jobsite, agency:harnham, agency:tenthrevolution (configured off, reasons printed).
+  Apify spend about $0.18 for the run (item-6 figures; month-to-date not read).
+- Spot-check against live pages: Sanderson "Data Architect" (outside IR35, £600-£650/day) and Lorien "AI Engineer - Power
+  Trading" (outside IR35, page says £800 - £850 per day) both match; the Lorien row shows no rate (structured unitText YEAR).
+- The FUNNEL `shortlisted` count means passed scoring, not placed in the top 25.
 
 ## Done
 
@@ -89,6 +97,42 @@ guarantees live in [INTENT.md](../../ai_context/project/INTENT.md), config in
   adapters, `config/agencies.yaml`, `--agencies` and `--agencies-config`; robots via stdlib `robotparser`, sitemaps via
   `ultimate-sitemap-parser`, JSON-LD via `extruct`. Age cut-off reuses `max_age_days`. Commit SHA: ab94bd1.
 - Item 3 (tenders source): `config/tenders.yaml`, `tender_source.py`, generic `Source[T]` facade in `sources.py`, `--tenders` in `cli.py`/`run.py`, `tests/test_tender_source.py`, docs. Live run gave 4 tenders (Find a Tender); the bad-endpoint SKIP path and exit 0 were proven live on the final tree. Commit SHA: fae1935.
+- Item 6 (relevance): per-source funnel, agency URL-slug filter, `contract_type_map` in `scoring.yaml`, Indeed one run per
+  query, tender title keyword required plus `title_exclude`. Commit SHA: bd67fce. Director verified on the exact SHA:
+  pytest 42 passed exit 0, dry-run exit 0; after the director deleted one test (see "Verification code added by this
+  run"): 41 passed exit 0, dry-run exit 0.
+- Item 5: the director's all-sources live run (see "Item 5 findings").
+
+## Pending DECISION (for the operator, through a relay)
+
+1. SKILL.md (`paterake-job-search`) description and steps, kept first-hand (Charter (c)): say the opt-in sources:
+   `--apify` (CWJobs, JobServe, Indeed UK; Jobsite configured but off), `--agencies` (Sanderson, SR2, Lorien),
+   `--tenders` (UK public tenders, separate Tenders section and `latest_tenders.json`, shown, never bid on), and
+   report the FUNNEL and SKIP lines.
+2. Jobsite: it needs Apify residential proxies, which the free plan lacks; turning it on needs a paid Apify plan or
+   own proxy (spend beyond the free plan, Charter (c)). Default: leave it off.
+
+## Open follow-ups (not built)
+
+- Lorien rows show no day rate: its structured `unitText` says YEAR while the text says per day.
+- Tenth Revolution RSS extraction and Harnham's Teamtailor board are unbuilt options.
+- Tender keyword precision: one kept notice per run is typical; widen keywords only on evidence.
+
+## Verification code added by this run (keep or delete)
+
+- Kept: `test_disabled_actor_is_skipped_with_its_reason_with_or_without_a_token` (no spend for a switched-off actor);
+  the six `test_agency_source.py` tests from item 2 (offline robots, delay, lastmod, overflow, failure, facade paths);
+  `test_later_page_failure_is_a_partial_skip`, `test_dry_run_skips_tenders_without_network`,
+  `test_shipped_config_loads_and_unknown_keys_fail` (tenders); from item 6
+  `test_slug_filter_spends_the_page_budget_on_candidates_and_counts_the_funnel` (`title_slug_exclude` and no fetch of
+  non-candidates: the live run had dropped_exclude=0), `test_no_slug_match_is_its_own_skip_and_slug_filter_false_disables_it`
+  (edge a live run does not hit),
+  `test_scalar_actor_runs_once_per_query_dedupes_and_survives_a_failed_query` (a live run cannot force one query to fail),
+  `test_contract_type_map_normalises_each_element_and_contract_wins` (mixed-type precedence a live run may not show),
+  `test_title_keyword_is_mandatory_and_exclusions_win_and_the_funnel_counts_them` (a regressed tender filter looks like a result).
+- Deleted by the director: `test_funnel_gets_scoring_outcomes_under_the_listings_source_tag`: every run prints the
+  FUNNEL lines and the shortlist's funnel table that show it.
+- Dropped in item 1 as stale: `test_shipped_config_loads_and_actors_are_named` (pinned the old actor set).
 
 
 ---
@@ -143,13 +187,17 @@ Exit 0 required, one command per call:
   filters - all needs autoMode.allow entry: no. (c) kept first-hand: any change to agent controls (SKILL.md files,
   .claude/, ai_context/pco/, hooks, settings, CLAUDE.md/AGENTS.md) - batch as one DECISION to the relay; any spend
   beyond the free plan; any outbound action (applying, emailing, posting) - never.
-- **Landed:** this anchor doc; slice 1 landed 7d3e154 (Indeed on, Jobsite off pending a paid-plan decision; Indeed sends only the first profile query because the actor takes a scalar query); slice 2 landed ab94bd1 (Sanderson, SR2, Lorien on; Harnham and Tenth Revolution off, no JobPosting JSON-LD; no agency row reached the top 25 in the first full run); slice 3 landed fae1935 (tenders source); slice 4 (item 6, relevance) built on branch slice/contract_search_sources-4, SHA left for the director.
-- **Next steps, in order:** items 1, 2, 3 (one slice each, one at a time), item 4 inside each, then item 5 and the
-  END REPORT.
+- **Landed:** this anchor doc; slice 1 landed 7d3e154 (Indeed on, Jobsite off pending a paid-plan decision; Indeed sends only the first profile query because the actor takes a scalar query); slice 2 landed ab94bd1 (Sanderson, SR2, Lorien on; Harnham and Tenth Revolution off, no JobPosting JSON-LD; no agency row reached the top 25 in the first full run); slice 3 landed fae1935 (tenders source); slice 4 landed bd67fce (relevance); director's final all-sources run done (item 5). All slice branches and worktrees removed.
+- **Next steps, in order:** send the "Pending DECISION" and the END REPORT to a relay. The relay ai-job-seeker-6b exited
+  during the run (not listed by `claude agents` at about 13:00 on 2026-12-03), so no message reached it after the first INFO. A new relay
+  is accepted only as the rule's "Moving the relay" says (old relay gone: the operator's line typed in the director's
+  session). Until then the DECISION and END REPORT stay here and in the director's session.
 - **Worker run method:** `claude --bg --model sonnet --permission-mode auto` per slice in its own worktree, running
   `/agent-harness:change-loop`; reviewer PASS on the staged tree before commit; worker pushes its own branch; the
   director lands by exact-SHA fast-forward to main and re-runs verification.
-- **Failed approaches and rejected options:** Outsized and Malt (see Recorded decisions).
+- **Failed approaches and rejected options:** Outsized and Malt (see Recorded decisions). Indeed and Jobsite as
+  config-only entries (the adapter could not shape their inputs; item 1 findings). Agency hosts guessed from names
+  (wrong sites; see Gotchas).
 - **Depends on:** `ai_context/project/INTENT.md`, `docs/CONFIGURATION.md`, `docs/todo/backlog.md`,
   `implementation/contract_search/config/apify.yaml`, `implementation/contract_search/src/contract_search/`,
   `ai_context/project/ai_harness/skills/paterake-job-search/SKILL.md`.
