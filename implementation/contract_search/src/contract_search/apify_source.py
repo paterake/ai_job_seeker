@@ -24,6 +24,9 @@ DEFAULT_APIFY_CFG = CONFIG_DIR / "apify.yaml"
 TOKEN_ENV = "APIFY_API_TOKEN"
 _TOP_KEYS = {"base_url", "request_timeout_s", "poll_interval_s", "max_wait_s", "max_queries", "actors"}
 _ACTOR_KEYS = {"actor", "query_field", "query_suffix", "location_field", "input", "fields"}
+_ACTOR_OPTIONAL = {"enabled", "query_as", "location_as", "skip_reason"}
+_QUERY_AS = {"list", "scalar"}
+_LOCATION_AS = {"string", "list"}
 _FIELD_KEYS = {"id", "title", "company", "location", "description", "url", "posted_at", "contract_type", "rate", "ir35"}
 
 
@@ -44,6 +47,10 @@ class ApifyActor:
     location_field: str
     input: dict[str, Any]
     fields: dict[str, str]
+    enabled: bool = True
+    query_as: str = "list"
+    location_as: str = "string"
+    skip_reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -66,13 +73,21 @@ def load_apify_config(path: str | Path = DEFAULT_APIFY_CFG) -> ApifyConfig:
         raise ConfigError(f"{path}: top-level keys must be exactly {sorted(_TOP_KEYS)}")
     actors = []
     for name, block in (raw["actors"] or {}).items():
-        if not isinstance(block, dict) or set(block) != _ACTOR_KEYS:
-            raise ConfigError(f"{path} actors.{name}: keys must be exactly {sorted(_ACTOR_KEYS)}")
+        if not isinstance(block, dict) or not _ACTOR_KEYS <= set(block) <= _ACTOR_KEYS | _ACTOR_OPTIONAL:
+            raise ConfigError(f"{path} actors.{name}: keys must be {sorted(_ACTOR_KEYS)} plus optional {sorted(_ACTOR_OPTIONAL)}")
+        enabled, query_as = block.get("enabled", True), block.get("query_as", "list")
+        location_as, skip_reason = block.get("location_as", "string"), str(block.get("skip_reason") or "")
+        if not isinstance(enabled, bool) or query_as not in _QUERY_AS or location_as not in _LOCATION_AS:
+            raise ConfigError(f"{path} actors.{name}: enabled is a boolean, query_as one of {sorted(_QUERY_AS)}, "
+                              f"location_as one of {sorted(_LOCATION_AS)}")
+        if not enabled and not skip_reason:
+            raise ConfigError(f"{path} actors.{name}: enabled: false needs a skip_reason")
         fields = block["fields"]
         if not isinstance(fields, dict) or set(fields) != _FIELD_KEYS:
             raise ConfigError(f"{path} actors.{name}.fields: keys must be exactly {sorted(_FIELD_KEYS)}")
         actors.append(ApifyActor(name, block["actor"], block["query_field"], block["query_suffix"],
-                                 block["location_field"], dict(block["input"]), dict(fields)))
+                                 block["location_field"], dict(block["input"]), dict(fields),
+                                 enabled, query_as, location_as, skip_reason))
     return ApifyConfig(str(raw["base_url"]).rstrip("/"), int(raw["request_timeout_s"]), int(raw["poll_interval_s"]),
                        int(raw["max_wait_s"]), int(raw["max_queries"]), tuple(actors))
 
@@ -87,9 +102,21 @@ def _parse_dt(value: Any) -> datetime | None:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+def _get_path(item: dict[str, Any], key: str) -> Any:
+    """Read an output field: the whole key first, else a dotted path (location.raw); a miss gives None."""
+    if key in item:
+        return item[key]
+    cur: Any = item
+    for part in key.split("."):
+        if not isinstance(cur, dict) or part not in cur:
+            return None
+        cur = cur[part]
+    return cur
+
+
 def to_listing(actor: ApifyActor, item: dict[str, Any]) -> JobListing:
     f = actor.fields
-    get = lambda key: item.get(f[key])  # noqa: E731
+    get = lambda key: _get_path(item, f[key])  # noqa: E731
     rate = str(get("rate") or "").strip()
     desc = str(get("description") or "").strip()
     contract = str(get("contract_type") or "").strip().lower() or None
@@ -122,9 +149,11 @@ def fetch_actor(cfg: ApifyConfig, actor: ApifyActor, profile: Profile, token: st
     """Start a run, poll until it ends, then read its dataset. A run that outlives max_wait_s is aborted."""
     headers = {"Authorization": f"Bearer {token}"}
     body = dict(actor.input)
-    body[actor.query_field] = [q + actor.query_suffix for q in profile.queries[: cfg.max_queries]]
+    queries = [q + actor.query_suffix for q in profile.queries[: cfg.max_queries]]
+    body[actor.query_field] = queries if actor.query_as == "list" else queries[0]
     if profile.locations:
-        body[actor.location_field] = profile.locations[0].title()
+        loc = profile.locations[0].title()
+        body[actor.location_field] = [loc] if actor.location_as == "list" else loc
     resp = requests.post(f"{cfg.base_url}/acts/{actor.actor}/runs", json=body, headers=headers,
                          timeout=cfg.request_timeout_s)
     if resp.status_code not in (200, 201):
@@ -159,11 +188,12 @@ def fetch_actor(cfg: ApifyConfig, actor: ApifyActor, profile: Profile, token: st
 
 def gather_apify(cfg: ApifyConfig, profile: Profile) -> tuple[list[JobListing], list[tuple[str, str]]]:
     token = os.environ.get(TOKEN_ENV, "").strip()
+    skips: list[tuple[str, str]] = [(a.name, a.skip_reason) for a in cfg.actors if not a.enabled]
+    active = [a for a in cfg.actors if a.enabled]
     if not token:
-        return [], [(a.name, f"{TOKEN_ENV} not set") for a in cfg.actors]
+        return [], skips + [(a.name, f"{TOKEN_ENV} not set") for a in active]
     listings: list[JobListing] = []
-    skips: list[tuple[str, str]] = []
-    for actor in cfg.actors:
+    for actor in active:
         try:
             listings.extend(fetch_actor(cfg, actor, profile, token))
         except (requests.RequestException, RuntimeError) as e:

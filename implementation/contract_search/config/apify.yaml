@@ -52,3 +52,45 @@ actors:
       contract_type: jobType
       rate: rate                          # carries the IR35 wording; the IR35 patterns read it from the description
       ir35: ir35_status                   # this actor has no such field, so IR35 comes from the rate text
+
+  indeed:
+    actor: "unfenced-group~indeed-uk-scraper"   # LIMITED_PERMISSIONS; about $0.0008 a job, so keep maxItems small
+    query_field: query                          # this actor takes one string, so only the first profile query is sent
+    query_as: scalar
+    query_suffix: " contract"
+    location_field: location
+    input:
+      maxItems: 10
+    fields:
+      id: jobKey
+      title: title
+      company: companyName
+      location: location.raw                    # dotted path into the nested output
+      description: descriptionText
+      url: jobUrl
+      posted_at: datePublished
+      contract_type: contractType               # this actor has no scalar field of that name (attributes is a list), so it stays empty
+      rate: salary.salaryText
+      ir35: ir35_status                         # this actor has no such field, so IR35 comes from the description text
+
+  jobsite:
+    actor: "abotapi~jobsite-co-uk-scraper"      # field mapping below is a best guess: this actor has never completed a run
+    enabled: false
+    skip_reason: "needs residential proxies, which the free Apify plan does not include"
+    query_field: keywords
+    query_suffix: ""
+    location_field: locations                   # this actor takes a list of locations
+    location_as: list
+    input:
+      maxItems: 10
+    fields:
+      id: id
+      title: title
+      company: company
+      location: location
+      description: description
+      url: url
+      posted_at: postedDate
+      contract_type: jobType
+      rate: salary
+      ir35: ir35_status

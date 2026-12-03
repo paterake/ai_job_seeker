@@ -7,9 +7,10 @@ PROFILE = Profile(name="T", queries=("data architect",), title_weights={"data ar
                   locations=("london",), remote="hybrid_or_remote_ok", skills=("aws",))
 
 
-def test_shipped_config_loads_and_actors_are_named():
+def _two_actor_cfg():
     cfg = ap.load_apify_config()
-    assert {a.name for a in cfg.actors} == {"cwjobs", "jobserve"}
+    return ap.ApifyConfig(cfg.base_url, cfg.request_timeout_s, cfg.poll_interval_s, cfg.max_wait_s, cfg.max_queries,
+                          tuple(a for a in cfg.actors if a.name in {"cwjobs", "jobserve"}))
 
 
 def test_loader_rejects_missing_field_mapping(tmp_path):
@@ -33,7 +34,7 @@ def test_to_listing_maps_fields_rate_and_ir35():
 
 def test_missing_token_skips_every_actor(monkeypatch):
     monkeypatch.delenv(ap.TOKEN_ENV, raising=False)
-    listings, skips = ap.gather_apify(ap.load_apify_config(), PROFILE)
+    listings, skips = ap.gather_apify(_two_actor_cfg(), PROFILE)
     assert listings == [] and {n for n, _ in skips} == {"cwjobs", "jobserve"}
 
 
@@ -46,7 +47,7 @@ class Resp:
 
 
 def _cfg(max_wait=1):
-    cfg = ap.load_apify_config()
+    cfg = _two_actor_cfg()
     return ap.ApifyConfig(cfg.base_url, 1, 0, max_wait, 2, cfg.actors)
 
 
@@ -119,3 +120,19 @@ def test_failed_abort_is_reported(monkeypatch):
     monkeypatch.setattr(ap.time, "sleep", lambda s: None)
     _, skips = ap.gather_apify(_cfg(max_wait=-1), PROFILE)
     assert all("abort request failed" in r for _, r in skips)
+
+
+def _actor(**kw):
+    base = dict(name="x", actor="a~b", query_field="query", query_suffix=" contract", location_field="location",
+                input={}, fields={k: k for k in ap._FIELD_KEYS})
+    return ap.ApifyActor(**{**base, **kw})
+
+
+def test_disabled_actor_is_skipped_with_its_reason_with_or_without_a_token(monkeypatch):
+    off = _actor(name="off", enabled=False, skip_reason="no proxies")
+    cfg = ap.ApifyConfig("http://x", 1, 0, 1, 2, (off, _actor(name="on")))
+    monkeypatch.delenv(ap.TOKEN_ENV, raising=False)
+    assert ap.gather_apify(cfg, PROFILE)[1] == [("off", "no proxies"), ("on", f"{ap.TOKEN_ENV} not set")]
+    monkeypatch.setenv(ap.TOKEN_ENV, "t")
+    monkeypatch.setattr(ap.requests, "post", lambda *a, **k: Resp(500, {}))
+    assert ap.gather_apify(cfg, PROFILE)[1][0] == ("off", "no proxies")

@@ -134,7 +134,7 @@ undeclared or missing key.
 | `search.yaml` | yes | Job sources (Adzuna, Reed; The Muse is disabled because it returns 403 without a key) and the age filter (14 days) |
 | `scoring.yaml` | yes | Contract, day-rate, IR35 and remote patterns (case-insensitive regexes over title and description), the valid `target.remote` modes (`remote_modes`) and which of them skip the location-free query pass (`remote_modes_without_location_pass`), the yearly-salary threshold and its contract and permanent wording (`yearly_salary_min`, `yearly_salary_contract_patterns`, `yearly_salary_permanent_patterns`), the hybrid wording that cancels a text-read remote (`hybrid_patterns`), required-clearance patterns (`clearance_patterns`), the lowest figure read as a day rate rather than an hourly one (`day_rate_plausible_min`), default `blocked_title_phrases` and `seniority_phrases`, and the score weights |
 | `profile/<candidate>.yaml` | **no** (gitignored PII) | Identity, `skills`, and `target`: `queries` (one ingest pass each), `title_weights` (best phrase found in the title sets the title score, 1-100), `locations`, `remote`. Optional: `day_rate` (`floor`, `inside_target`, `ideal`, which must satisfy floor <= inside_target <= ideal; absent means no rate rule), `clearance_held` (default false; true removes the clearance penalty), and `blocked_title_phrases` / `seniority_phrases` (absent uses the `scoring.yaml` lists; present replaces them, so a graduate candidate can allow "graduate") |
-| `apify.yaml` | yes | Opt-in Apify actors for CWJobs and JobServe: actor ids, input templates, the output-field mapping, `max_queries`, polling and wait limits |
+| `apify.yaml` | yes | Opt-in Apify actors (CWJobs, JobServe, Indeed, Jobsite): actor ids, input templates, the output-field mapping (a dotted path reads nested output, e.g. `location.raw`), per-actor `query_as` (`list` or `scalar`), `location_as` (`string` or `list`), `enabled` and `skip_reason`, `max_queries`, polling and wait limits |
 | `output/` | **no** (gitignored) | `latest_shortlist.{md,json}` plus a timestamped copy in `_archive/` |
 
 Keys come from the same environment variables as above (`ADZUNA_APP_ID`, `ADZUNA_APP_KEY`, `REED_API_KEY`).
@@ -147,9 +147,14 @@ between `day_rate_plausible_min` and `yearly_salary_min`) whose top figure is un
 inside-IR35 top rate under `inside_target` costs 10; a top rate of `ideal` or more adds 5. An unstated rate is never dropped. Apify sends only the first `max_queries` profile queries, so
 keep the queries you most want from CWJobs and JobServe first.
 
-`--apify` adds CWJobs and JobServe through Apify. It needs `APIFY_API_TOKEN` in the environment (set with
+`--apify` adds CWJobs, JobServe and Indeed through Apify. It needs `APIFY_API_TOKEN` in the environment (set with
 `secret-set`) and spends Apify credit: the free plan has $5 a month, and a run with three queries costs about
 $0.25-0.30. Without the token, or if Apify refuses a call, each actor is recorded as a skip and the run goes on. A run
 that outlives `max_wait_s` is aborted. Use only actors with limited permissions: an actor that asks for full access
-to the Apify account does not belong in `apify.yaml`. CWJobs adverts apply through Totaljobs (one shared inventory),
+to the Apify account does not belong in `apify.yaml`. An actor whose query field takes one string (`query_as: scalar`, as Indeed does) receives only the
+first profile query plus its suffix, so the other queries are not searched on that board. Indeed costs about $0.0008 a job; the live check
+of one run at `maxItems: 10` measured $0.0089. Jobsite is configured but switched off (`enabled: false`): its actor needs
+residential proxies, which the free Apify plan does not include, so `--apify` prints a SKIP line with the configured reason and spends
+nothing; its field mapping has never run. Indeed has no scalar contract-type field, so `contract_type` stays empty and the contract signal comes
+from the advert text. The overlap between Indeed and the other boards has not been measured. CWJobs adverts apply through Totaljobs (one shared inventory),
 so the CWJobs actor's apply link is the listing URL and no separate Totaljobs actor is configured.

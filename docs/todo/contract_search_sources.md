@@ -9,7 +9,7 @@ guarantees live in [INTENT.md](../../ai_context/project/INTENT.md), config in
 
 ## Resume (start here)
 
-- From `docs/todo/contract_search_sources.md`: Continue item 1 (Indeed and Jobsite via Apify) → "Still Todo" step 1
+- From `docs/todo/contract_search_sources.md`: Continue item 2 (agency source) → "Still Todo" step 2
 
 ## Session start prompt
 
@@ -47,15 +47,33 @@ guarantees live in [INTENT.md](../../ai_context/project/INTENT.md), config in
 
 | # | Item | Tier | State |
 |---|---|---|---|
-| 1 | Indeed (`unfenced-group~indeed-uk-scraper`, fallback `totaka~indeed-uk-jobs-scraper`) and Jobsite (`abotapi~jobsite-co-uk-scraper`, fallbacks `shahidirfan~jobsite-co-uk-jobs-scraper`, `memo23~jobsite-scraper`) as actor entries in `config/apify.yaml`; one small live `--apify` run to confirm field mapping and measure cost per run; record cost and the Jobsite/CWJobs overlap in docs/CONFIGURATION.md | config | open |
+| 1 | Indeed (`unfenced-group~indeed-uk-scraper`, fallback `totaka~indeed-uk-jobs-scraper`) and Jobsite (`abotapi~jobsite-co-uk-scraper`, fallbacks `shahidirfan~jobsite-co-uk-jobs-scraper`, `memo23~jobsite-scraper`) as actor entries in `config/apify.yaml`; one small live `--apify` run to confirm field mapping and measure cost per run; record cost and the Jobsite/CWJobs overlap in docs/CONFIGURATION.md | config | DONE for Indeed (live run confirmed mapping and cost); Jobsite configured but off (free plan has no residential proxies); overlap not measured |
 | 2 | Agency source: one documented source contract and facade, sites registered in config; schema.org JobPosting JSON-LD from sitemap-listed pages with maintained libraries (or a recorded reason); robots.txt and crawl delays honoured; pages per site per run bounded, recent lastmod only; a failing site is a recorded SKIP; opt-in flag | code | open |
 | 3 | Tenders source: Contracts Finder and Find a Tender OCDS, filters (active, future tender end date, CPV 72/73, data/AI keywords) in config, separate shortlist section, opt-in flag | code | open |
 | 4 | Docs currency in each change: INTENT.md (Owns/Delegates/scope), docs/CONFIGURATION.md, ai_context/project/ASSISTANTS.md, backlog. SKILL.md description change is kept first-hand (Charter (c)): batched as one DECISION | text | open |
 | 5 | End: one live run with all sources on; report counts, SKIPs and Apify spend | - | open |
 
+## Item 1 findings (2026-12-03, live, no entries shipped)
+
+- Both actors are LIMITED_PERMISSIONS (`GET /v2/acts/<id>`), pay per event: Indeed about $0.0008 per job, Jobsite
+  $0.0018 per result.
+- The mechanism cannot drive either actor from config alone. Live run through `gather_apify` with entries added:
+  Indeed `HTTP 400 ... Field input.query must be string`; Jobsite `HTTP 400 ... Field input.locations must be array`.
+  `fetch_actor` always sends the query field as a list and the location field as a string.
+- Output fields are nested objects, which `to_listing` reads flat (`item.get(name)`): Indeed `location.raw`,
+  `salary.salaryText`, `companyName`, `jobKey`, `jobUrl`, `datePublished`, `descriptionText`, `attributes` (tag list);
+  Jobsite (from its published views, unconfirmed) `employer`, `location`, `salary` objects.
+- Jobsite fails on the free plan: run LClwN0hXCECg1Xxxu FAILED, "residential proxies are unavailable on this run
+  (Apify free plans do not include them)", status 403 from the backup route, cost $0.02. Not topped up (Charter (c)).
+  It stays a SKIP until a paid plan or own proxy is chosen by the operator.
+- Next: a code slice for `apify_source.py` (per-actor scalar query and list location shape, dotted paths for nested
+  fields) with tests, then the two config entries and docs. Not done here: the design assumed no code change.
+
 ## Done
 
-(none yet)
+- Item 1: scalar or list query, string or list location, `enabled` and `skip_reason`, dotted-path output fields in
+  `apify_source.py`; Indeed on, Jobsite off in `config/apify.yaml`; docs updated. Live Indeed run: all of title, company,
+  location, description, url and posted date filled on 10 of 10 items; one run cost $0.0089. Commit SHA: (director to fill).
 
 ---
 
@@ -80,6 +98,7 @@ Exit 0 required, one command per call:
 
 ## Gotchas
 
+- Free Apify plans have no residential proxies: any actor that needs them (Jobsite) fails with a 403 and still bills a little.
 - Research evidence for actors, sitemaps and tender APIs (web, 2026-12-03) is untrusted: re-verify before relying.
 - Sanderson's robots.txt sets `Crawl-delay: 10`.
 - Tenth Revolution's RSS (`/wpjobboard/xml/rss/`) returned 403 to the research fetcher; include it only if a
