@@ -11,6 +11,7 @@ config file lives in `implementation/job_seeker/config/`, except the contract se
 | [search.yaml](../implementation/job_seeker/config/search.yaml) | yes | Job sources and generic ingest filters |
 | [exclusions.yaml](../implementation/job_seeker/config/exclusions.yaml) | yes | Hard-block policy for match |
 | `profile/<candidate>.yaml` | **no** (gitignored PII) | The candidate profile |
+| `agencies.yaml` | yes | Opt-in recruitment-agency sites read with `--agencies`: `user_agent`, `request_timeout_s`, `default_crawl_delay_s` (minimum gap between requests to one host; a longer robots `Crawl-delay` wins), `max_pages_per_site`, `max_child_sitemaps_per_site`, and per site `sitemap`, `job_url_pattern`, `enabled` and `skip_reason`. There is no age key: the cut-off reuses `max_age_days` from `search.yaml` |
 | `output/` | **no** (gitignored) | Every generated artefact, plus the applied-jobs store |
 
 Tracked config never contains secrets or candidate facts. `backend.yaml` does carry an absolute
@@ -158,3 +159,19 @@ residential proxies, which the free Apify plan does not include, so `--apify` pr
 nothing; its field mapping has never run. Indeed has no scalar contract-type field, so `contract_type` stays empty and the contract signal comes
 from the advert text. The overlap between Indeed and the other boards has not been measured. CWJobs adverts apply through Totaljobs (one shared inventory),
 so the CWJobs actor's apply link is the listing URL and no separate Totaljobs actor is configured.
+
+`--agencies` (config `--agencies-config`, default `config/agencies.yaml`) reads recruitment-agency sites without any API: for
+each enabled site it checks `robots.txt`, reads the sitemap (one level of child sitemaps, at most
+`max_child_sitemaps_per_site`), keeps URLs matching `job_url_pattern`, drops those whose `lastmod` is older than `max_age_days`
+(undated URLs are kept, after the dated ones), fetches the newest `max_pages_per_site` pages and reads their schema.org
+`JobPosting` JSON-LD. Every request is refused if robots.txt disallows it and is spaced by the larger of the robots `Crawl-delay`
+and `default_crawl_delay_s`, so a run takes about pages times that delay per site. A disabled, refused, unreachable or empty site is a
+`SKIP agency:<site>: <reason>` line and the run goes on. Live check on 2026-12-03 (a normal client): Sanderson
+(`sandersonplc.com`, robots `Crawl-delay: 10`), SR2 (`sr2rec.com`) and Lorien (`lorienglobal.com`) are on and yield
+JobPosting from their job pages (Lorien nests it under `mainEntity` of a WebPage; the reader walks nested JSON-LD). A bounded
+run of 10 pages each took about 35 s (Sanderson), 75 s (SR2, which also reads the sitemap index) and 35 s (Lorien). Harnham is off:
+its job pages carry no JobPosting (only BreadcrumbList). Tenth Revolution is listed but off: robots `Crawl-delay: 60`, no
+JobPosting on its pages; its RSS feed answers a normal client but would need a different extraction. Lorien's terms forbid
+copying for commercial or business use: the operator chose to include it (anchor doc), and its robots.txt allows crawling.
+SR2 postings often carry no `hiringOrganization`, so their company is empty; many SR2 and Sanderson roles are not data or AI and
+are dropped by the scorer.

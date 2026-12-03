@@ -1,0 +1,31 @@
+# Recruitment-agency sites read as extra job sources (mechanism, not candidate data). Opt-in: `contract-search run --agencies`.
+# Method: robots.txt, then the site's sitemap, then schema.org JobPosting JSON-LD on each job page. Public pages only.
+# The age cut-off is not set here: it reuses max_age_days from search.yaml.
+# Sites below were checked live on 2026-12-03 (normal browser User-Agent); re-check before enabling a disabled one.
+
+user_agent: "contract-search/0.1 (personal job search; polite, rate-limited)"
+request_timeout_s: 20          # each HTTP call
+default_crawl_delay_s: 3       # minimum gap between requests to one host; a longer robots Crawl-delay wins
+max_pages_per_site: 10         # job pages fetched per site per run
+max_child_sitemaps_per_site: 15  # a sitemap index with more children than this is skipped, not crawled
+
+sites:
+  harnham:
+    sitemap: "https://www.harnham.com/sitemap_index.xml"
+    job_url_pattern: "/job/"
+    enabled: false
+    skip_reason: "job pages carry no JobPosting JSON-LD (only BreadcrumbList), so nothing can be read; checked 2026-12-03"
+  sanderson:
+    sitemap: "https://www.sandersonplc.com/job-sitemap.xml"
+    job_url_pattern: "/job/"
+  sr2:
+    sitemap: "https://sr2rec.com/sitemap_index.xml"
+    job_url_pattern: "/job/"
+  lorien:
+    sitemap: "https://www.lorienglobal.com/sitemap.xml"
+    job_url_pattern: "/jobs/[0-9]"
+  tenthrevolution:
+    sitemap: "https://www.tenthrevolution.com/sitemap_index.xml"
+    job_url_pattern: "/job/"
+    enabled: false
+    skip_reason: "robots.txt sets Crawl-delay 60 and job pages carry no JobPosting JSON-LD; its RSS feed (/wpjobboard/xml/rss/) answers a normal client but needs a different extraction; checked 2026-12-03"

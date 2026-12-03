@@ -5,8 +5,10 @@ description = "Contract-role search: live ingest via ai_job_seeker, then a confi
 requires-python = ">=3.11,<3.14"
 dependencies = [
     "ai-job-seeker",
+    "extruct>=0.18.0",
     "pyyaml>=6.0",
     "requests>=2.32.0",
+    "ultimate-sitemap-parser>=1.8.2",
 ]
 
 [project.scripts]

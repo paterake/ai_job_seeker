@@ -33,7 +33,8 @@ scoring, exclusions or profile, so changing one candidate's search cannot change
 - The output folder convention (stable aliases, timestamped archive, 7-day retention).
 - The contract-search component (`implementation/contract_search`): its own config-driven scorer (contract, IR35,
   remote and location signals read from advert text), profile, search config, opt-in Apify sources (CWJobs,
-  JobServe, Indeed; Jobsite configured but off) and shortlist. It imports the
+  JobServe, Indeed; Jobsite configured but off), opt-in agency-site source (robots.txt, sitemap, JobPosting
+  JSON-LD; Sanderson, SR2 and Lorien on, Harnham and Tenth Revolution off) behind one source contract and facade, and shortlist. It imports the
   ingest layer unchanged and nothing from the graduate pipeline's match package.
 
 **Delegates:**
@@ -228,6 +229,8 @@ criteria are to be written when the stage is designed.
   extraction does not write (extraction writes a differently named key).
 - **Contract search signals are advert text only.** Listings that never say contract, IR35 or day rate are
   dropped or shown as `unstated`; the boards' truncated descriptions can hide a signal the full advert has.
+- **New contract-search sources bypass the shared ingest.** Apify and agency sources run through the source facade,
+  not `run_ingest`: no shared retry, and each failure is a recorded SKIP rather than an aborted run.
 - **Search terms.** Comma-separated terms are joined into a single all-words query, so multi-concept searches
   narrow rather than widen.
 - **Inconsistent key normalisation.** The applied-jobs filter and the pool merge lowercase and trim, but do not

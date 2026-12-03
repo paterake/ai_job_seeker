@@ -9,8 +9,10 @@ from pathlib import Path
 from ai_job_seeker.ingest import load_search_config
 
 from contract_search import config as cfg_mod
-from contract_search.apify_source import DEFAULT_APIFY_CFG, load_apify_config
+from contract_search.apify_source import DEFAULT_APIFY_CFG, ApifySource, load_apify_config
+from contract_search.agency_source import DEFAULT_AGENCY_CFG, AgencySource, load_agency_config
 from contract_search.run import run_search, write_outputs
+from contract_search.sources import JobSource
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -23,6 +25,9 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--output-dir", default=str(cfg_mod.DEFAULT_OUTPUT_DIR))
     r.add_argument("--apify-config", default=str(DEFAULT_APIFY_CFG))
     r.add_argument("--apify", action="store_true", help="Also query the Apify actors in apify.yaml (uses Apify credit)")
+    r.add_argument("--agencies-config", default=str(DEFAULT_AGENCY_CFG))
+    r.add_argument("--agencies", action="store_true",
+                   help="Also read the recruitment-agency sites in agencies.yaml (robots.txt, sitemap, JobPosting JSON-LD)")
     r.add_argument("--top", type=int, default=25)
     r.add_argument("--dry-run", action="store_true", help="Synthetic listings, no API calls or keys")
     return p
@@ -34,8 +39,12 @@ def main(argv: list[str] | None = None) -> int:
         profile = cfg_mod.load_profile(args.profile or cfg_mod.default_profile_path())
         policy = cfg_mod.load_scoring(args.scoring_config)
         ingest_cfg = load_search_config(args.search_config)
-        result = run_search(ingest_cfg, profile, policy, dry_run=args.dry_run, top=args.top,
-                            apify=load_apify_config(args.apify_config) if args.apify else None)
+        sources: list[JobSource] = []
+        if args.apify:
+            sources.append(ApifySource(load_apify_config(args.apify_config)))
+        if args.agencies:
+            sources.append(AgencySource(load_agency_config(args.agencies_config), max_age_days=ingest_cfg.max_age_days))
+        result = run_search(ingest_cfg, profile, policy, dry_run=args.dry_run, top=args.top, sources=sources)
     except (cfg_mod.ConfigError, ValueError, RuntimeError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

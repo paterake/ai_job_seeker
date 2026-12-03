@@ -9,7 +9,7 @@ guarantees live in [INTENT.md](../../ai_context/project/INTENT.md), config in
 
 ## Resume (start here)
 
-- From `docs/todo/contract_search_sources.md`: Continue item 2 (agency source) → "Still Todo" step 2
+- From `docs/todo/contract_search_sources.md`: Continue item 3 (tenders source) → "Still Todo" step 3
 
 ## Session start prompt
 
@@ -32,7 +32,9 @@ guarantees live in [INTENT.md](../../ai_context/project/INTENT.md), config in
 ## Recorded decisions
 
 - Source set: agency sites (Harnham, Sanderson, SR2, Lorien; Tenth Revolution only if its RSS answers a normal
-  client), Indeed and Jobsite via Apify, government tenders (Contracts Finder and Find a Tender).
+  client), Indeed and Jobsite via Apify, government tenders (Contracts Finder and Find a Tender). Outcome for Tenth
+  Revolution (2026-12-03): its RSS answers a normal client, but robots has Crawl-delay 60 and its pages carry no
+  JobPosting, so it is listed but off until an RSS extraction is decided (not in this slice).
 - Freelance platforms: Outsized and Malt are DROPPED. No Apify actor fetches their projects and their listings are
   login-only; the operator's choice made them conditional on a limited-permission actor existing.
 - Schedule stays manual (also backlog.md item 7b).
@@ -48,7 +50,7 @@ guarantees live in [INTENT.md](../../ai_context/project/INTENT.md), config in
 | # | Item | Tier | State |
 |---|---|---|---|
 | 1 | Indeed (`unfenced-group~indeed-uk-scraper`, fallback `totaka~indeed-uk-jobs-scraper`) and Jobsite (`abotapi~jobsite-co-uk-scraper`, fallbacks `shahidirfan~jobsite-co-uk-jobs-scraper`, `memo23~jobsite-scraper`) as actor entries in `config/apify.yaml`; one small live `--apify` run to confirm field mapping and measure cost per run; record cost and the Jobsite/CWJobs overlap in docs/CONFIGURATION.md | config | DONE for Indeed (live run confirmed mapping and cost); Jobsite configured but off (free plan has no residential proxies); overlap not measured |
-| 2 | Agency source: one documented source contract and facade, sites registered in config; schema.org JobPosting JSON-LD from sitemap-listed pages with maintained libraries (or a recorded reason); robots.txt and crawl delays honoured; pages per site per run bounded, recent lastmod only; a failing site is a recorded SKIP; opt-in flag | code | open |
+| 2 | Agency source: one documented source contract and facade, sites registered in config; schema.org JobPosting JSON-LD from sitemap-listed pages with maintained libraries (or a recorded reason); robots.txt and crawl delays honoured; pages per site per run bounded, recent lastmod only; a failing site is a recorded SKIP; opt-in flag | code | DONE: opt-in `--agencies`; Sanderson, SR2, Lorien on and read live (10 JobPostings each, bounded run); Harnham and Tenth Revolution off with reasons (see Gotchas); commit SHA left for the director |
 | 3 | Tenders source: Contracts Finder and Find a Tender OCDS, filters (active, future tender end date, CPV 72/73, data/AI keywords) in config, separate shortlist section, opt-in flag | code | open |
 | 4 | Docs currency in each change: INTENT.md (Owns/Delegates/scope), docs/CONFIGURATION.md, ai_context/project/ASSISTANTS.md, backlog. SKILL.md description change is kept first-hand (Charter (c)): batched as one DECISION | text | open |
 | 5 | End: one live run with all sources on; report counts, SKIPs and Apify spend | - | open |
@@ -73,7 +75,10 @@ guarantees live in [INTENT.md](../../ai_context/project/INTENT.md), config in
 
 - Item 1: scalar or list query, string or list location, `enabled` and `skip_reason`, dotted-path output fields in
   `apify_source.py`; Indeed on, Jobsite off in `config/apify.yaml`; docs updated. Live Indeed run: all of title, company,
-  location, description, url and posted date filled on 10 of 10 items; one run cost $0.0089. Commit SHA: (director to fill).
+  location, description, url and posted date filled on 10 of 10 items; one run cost $0.0089. Commit SHA: 7d3e154.
+- Item 2: `sources.py` (source contract, `JobSource`, `gather_sources` facade, `SourceTag`), `ApifySource` and `AgencySource`
+  adapters, `config/agencies.yaml`, `--agencies` and `--agencies-config`; robots via stdlib `robotparser`, sitemaps via
+  `ultimate-sitemap-parser`, JSON-LD via `extruct`. Age cut-off reuses `max_age_days`. Commit SHA: (director to fill).
 
 ---
 
@@ -100,9 +105,14 @@ Exit 0 required, one command per call:
 
 - Free Apify plans have no residential proxies: any actor that needs them (Jobsite) fails with a 403 and still bills a little.
 - Research evidence for actors, sitemaps and tender APIs (web, 2026-12-03) is untrusted: re-verify before relying.
-- Sanderson's robots.txt sets `Crawl-delay: 10`.
-- Tenth Revolution's RSS (`/wpjobboard/xml/rss/`) returned 403 to the research fetcher; include it only if a
-  normal client gets it.
+- Real hosts matter: `sandersonplc.com`, `sr2rec.com`, `lorienglobal.com`. A first build read `sanderson.com`, `sr2.uk.com` and `lorien.com` (wrong sites) and wrongly turned all four sites off; always check the host from the operator's brief.
+- Sanderson: `sandersonplc.com/robots.txt` has `Crawl-delay: 10` (the research note held); `job-sitemap.xml` lists `/job/...` pages; JobPosting JSON-LD present. On. Some sitemap lastmods are weeks old, so the age cut-off drops them.
+- SR2: `sitemap_index.xml` points at `job_listing-sitemap.xml` (`/job/...`); JobPosting present; hiringOrganization often absent (company empty). On.
+- Lorien: robots.txt allows all; `sitemap.xml` is one flat list, jobs at `/jobs/<number>-...`; JobPosting is nested under a WebPage `mainEntity` (the reader walks nested JSON-LD); pages have no charset header (the reader decodes UTF-8 itself); structured `unitText` says YEAR while the value text says "per day". On.
+- Harnham: robots allows all, `/job/...` pages listed, but job pages carry only BreadcrumbList, no JobPosting. Off (its Teamtailor board was not checked).
+- Tenth Revolution: RSS answers a normal client (HTTP 200), but robots has `Crawl-delay: 60` and job pages carry no JobPosting; listed but off. An RSS extraction would be a separate config-declared method.
+- Worktree tooling: shell commands that name `git` in a long path are refused in a worktree session; use relative paths.
+- `ultimate-sitemap-parser` `sitemap_from_str` returns child sitemaps unfetched (the adapter fetches them under robots and delay) and gives naive datetimes for date-only lastmod.
 - Contracts Finder search has no keyword filter: filter client-side.
 
 ---
@@ -120,7 +130,7 @@ Exit 0 required, one command per call:
   filters - all needs autoMode.allow entry: no. (c) kept first-hand: any change to agent controls (SKILL.md files,
   .claude/, ai_context/pco/, hooks, settings, CLAUDE.md/AGENTS.md) - batch as one DECISION to the relay; any spend
   beyond the free plan; any outbound action (applying, emailing, posting) - never.
-- **Landed:** this anchor doc.
+- **Landed:** this anchor doc; slice 1 landed 7d3e154 (Indeed on, Jobsite off pending a paid-plan decision; Indeed sends only the first profile query because the actor takes a scalar query); slice 2 (agency source) built on branch slice/contract_search_sources-2, SHA left for the director.
 - **Next steps, in order:** items 1, 2, 3 (one slice each, one at a time), item 4 inside each, then item 5 and the
   END REPORT.
 - **Worker run method:** `claude --bg --model sonnet --permission-mode auto` per slice in its own worktree, running

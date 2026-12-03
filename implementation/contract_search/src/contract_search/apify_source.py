@@ -19,6 +19,7 @@ import yaml
 from ai_job_seeker.ingest.schema import JobListing
 
 from contract_search.config import CONFIG_DIR, ConfigError, Profile
+from contract_search.sources import SourceTag
 
 DEFAULT_APIFY_CFG = CONFIG_DIR / "apify.yaml"
 TOKEN_ENV = "APIFY_API_TOKEN"
@@ -28,14 +29,6 @@ _ACTOR_OPTIONAL = {"enabled", "query_as", "location_as", "skip_reason"}
 _QUERY_AS = {"list", "scalar"}
 _LOCATION_AS = {"string", "list"}
 _FIELD_KEYS = {"id", "title", "company", "location", "description", "url", "posted_at", "contract_type", "rate", "ir35"}
-
-
-class SourceTag(str):
-    """Source label that quacks like ListingSource (`.value`) without editing the shared enum."""
-
-    @property
-    def value(self) -> str:
-        return str(self)
 
 
 @dataclass(frozen=True)
@@ -201,3 +194,15 @@ def gather_apify(cfg: ApifyConfig, profile: Profile) -> tuple[list[JobListing], 
         except (KeyError, TypeError, AttributeError) as e:
             skips.append((actor.name, f"unexpected response shape ({type(e).__name__})"))
     return listings, skips
+
+
+class ApifySource:
+    """JobSource adapter over `gather_apify`."""
+
+    name = "apify"
+
+    def __init__(self, config: ApifyConfig) -> None:
+        self.config = config
+
+    def gather(self, profile: Profile) -> tuple[list[JobListing], list[tuple[str, str]]]:
+        return gather_apify(self.config, profile)
